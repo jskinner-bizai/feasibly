@@ -152,7 +152,8 @@ def test_mcp_over_http():
 # Found in review before the first release
 
 @pytest.mark.parametrize("text,words", [
-    ("[" * 100_000 + "]" * 100_000, "nested too deeply"), ("1" * 5000, "cannot be read"),
+    ('{"kind": "roster", "shifts": [], "people": [{"id": "a", "prefers": [' + "[" * 100_000 + "]" * 100_000 + "]}]}", "nested too deeply"),
+    ("1" * 5000, "cannot be read"),
     ('{"kind": "select", "options": [{"id": "\\ud800", "value": 1}]}', "broken Unicode"),
     ('{"kind": "select", "options": [], "pick": {"min": 1, "min": 0}}', "appears twice"),
     ('{"kind": "select", "options": [{"id": "a", "value": NaN}]}', "expected a number"),
@@ -192,8 +193,9 @@ def test_the_readme_walkthrough(tmp_path):
     prob, res, new, html = (tmp_path / n for n in ("problem.json", "result.json", "fixed.json", "plan.html"))
     prob.write_text(cli("example", "impossible")[1])
     code, out, _ = cli("solve", str(prob), "-o", str(res))
-    assert code == 3 and [f["do"] for f in json.loads(out)["fixes"]] == [
-        ["Ask Cal to work despite being unavailable (sun)"], ["Ask Ben to work despite being unavailable (sun)"]]
+    # Both are equally good, so the order can differ between solver versions.
+    assert code == 3 and sorted(f["do"] for f in json.loads(out)["fixes"]) == [
+        ["Ask Ben to work despite being unavailable (sun)"], ["Ask Cal to work despite being unavailable (sun)"]]
     new.write_text(cli("apply", str(prob), str(res), "--fix", "1")[1])
     assert cli("solve", str(new), "-o", str(res))[0] == 0
     assert cli("view", str(new), str(res), "-o", str(html))[0] == 0 and "Every rule holds" in html.read_text()
