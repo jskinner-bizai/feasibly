@@ -7,16 +7,18 @@ from types import SimpleNamespace as NS
 
 from ..model import Model, Rule
 from ..patch import drop, put
-from ..spec import F, Problems, esc, nice, parse_time, show_time, unknown, whole
-from .base import Built, ids, join, known, plural, top
+from ..spec import F, Problems, dec, esc, fits, nice, parse_time, scale, show_time, total, unknown, up, whole
+from .base import Built, ids, join, known, plural, small_enough, top, unlimited
 
 NAME = "route"
 BLURB = "Which vehicle visits which stop, in what order and when: windows, capacity, skills."
 BEND = ("serve", "capacity", "window", "shift", "vehicle", "max_stops")
 NEVER = ("skill",)
 GOALS = ("served", "travel", "vehicles", "finish")
+#: vehicles x stops x stops. Past this the model takes minutes just to write down.
+BIGGEST = 400_000
 
-_amount = [F("num", lo=0), F("map", of=F("num", lo=0))]
+_amount = [F("num", lo=0, exact=True), F("map", of=F("num", lo=0, exact=True))]
 _place = {"lat": F("num"), "lng": F("num"), "place": F("str", "key into travel.minutes, instead of lat/lng")}
 
 FIELDS = top({
@@ -33,18 +35,18 @@ FIELDS = top({
     })),
     "stops": F("list", req=True, of=F("obj", fields={
         "id": F("str", req=True), **_place,
-        "minutes": F("int", "time spent at the stop", default=0, lo=0),
+        "minutes": F("int", "time spent at the stop", default=0, lo=0, hi=10080),
         "size": F("any", "what it takes up on the vehicle", alts=_amount),
         "window": F("list", "[earliest, latest] time the work may start", of=F("time"), size=2),
         "skills": F("list", "the vehicle must have all of these", of=F("str"), default=list),
         "vehicle": F("str", "must be served by this vehicle"),
         "optional": F("bool", "may be skipped", default=False),
-        "value": F("int", "worth of serving an optional stop", default=1, lo=0),
+        "value": F("int", "worth of serving an optional stop", default=1, lo=0, hi=10**6),
     })),
     "travel": F("obj", "how to work out travel time", default=dict, fields={
         "speed_kmh": F("num", default=40, lo=1),
         "detour": F("num", "road distance divided by straight-line distance", default=1.3, lo=1),
-        "minutes": F("map", "real travel minutes: {from place: {to place: minutes}}", of=F("map", of=F("num", lo=0))),
+        "minutes": F("map", "real travel minutes: {from place: {to place: minutes}}", of=F("map", of=F("num", lo=0, hi=10080))),
     }),
 }, NAME, GOALS, ["served", "travel"], BEND, NEVER)
 
@@ -124,14 +126,32 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
             known(s["vehicle"], vid, f"/stops/{i}/vehicle", "vehicle", errs)
         S.append(NS(id=s["id"], i=i, at=s, mins=s["minutes"], size=_dims(s["size"]), window=w,
                     skills=set(s["skills"]), pin=vid.get(s["vehicle"]), optional=s["optional"], value=s["value"]))
+    small_enough(len(V) * len(S) ** 2, BIGGEST, "/stops", f"{len(S)} stops with {plural(len(V), 'vehicle')}", errs)
+    dims = {d for v in V for d in v.cap}
+    for s in S if dims else []:
+        at = f"/stops/{s.i}/size"
+        if not isinstance(c["stops"][s.i]["size"], dict) and s.size and dims != {"load"}:
+            if len(dims) == 1:
+                s.size = {next(iter(dims)): s.size["load"]}
+            else:
+                errs.add(at, "vehicles limit several things, so size must name them",
+                         "e.g. {" + ", ".join(f"{d}: 1" for d in sorted(dims)) + "}")
+            continue
+        for d in s.size:
+            if d not in dims:
+                errs.add(f"{at}/{esc(d)}", f"no vehicle has a capacity called {d!r}",
+                         "give vehicle capacity as {" + d + ": ...}" if dims == {"load"} else unknown(d, dims))
+    for d in sorted(dims):
+        fits([v.cap.get(d, 0) for v in V] + [s.size.get(d, 0) for s in S], "/stops", errs)
     names = {"depot": c["depot"]}
     if mat is not None:
         need = {s.at.get("place") for s in S} | {v.home.get("place") for v in V}
-        for a in sorted(x for x in need if x):
+        need.discard(None)
+        for a in sorted(need):
             if a not in mat:
                 errs.add("/travel/minutes", f"no row for place {a!r}", unknown(a, mat))
                 continue
-            for b in sorted(x for x in need if x and x != a):
+            for b in sorted(need - {a}):
                 if b not in mat[a]:
                     errs.add(f"/travel/minutes/{esc(a)}", f"no time from {a!r} to {b!r}")
     errs.raise_if_any()
@@ -142,26 +162,25 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
         return math.ceil(_km(a, b) * tr["detour"] / tr["speed_kmh"] * 60 - 1e-9)
 
     places = [s.at for s in S]
-    return NS(raw=raw, V=V, S=S, vid=vid, sid=sid, style=style, drive=drive, names=names,
+    return NS(raw=raw, dims=dims, V=V, S=S, vid=vid, sid=sid, style=style, drive=drive, names=names,
               between=[[drive(a, b) for b in places] for a in places],
               out=[[drive(v.home, b) for b in places] for v in V],
               home=[[drive(a, v.home) if v.back else 0 for a in places] for v in V],
               estimated=None if mat is not None else tr, goal=c["goal"], bend=c["may_bend"])
 
 
-def _scale(values) -> int:
-    return 1000 if any(isinstance(v, float) and v != int(v) for v in values) else 1
-
-
 def build(mo: Model, p: NS) -> Built:
     m, V, S, raw = mo.m, p.V, p.S, p.raw
     n = len(S)
     span = sum(s.mins for s in S) + sum(max(r, default=0) for r in p.between)
-    lo = min([v.start for v in V], default=0)
-    hi = max([v.end for v in V] + [s.window[1] for s in S if s.window], default=0) + (span if mo.relax else 0)
+    windows = [x for s in S if s.window for x in s.window]
+    lo = min([v.start for v in V] + (windows if mo.relax else []), default=0)
+    hi = max([v.end for v in V] + windows, default=0) + (span if mo.relax else 0)
+    if mo.relax:
+        lo = max(0, lo - 1440) if p.style == "clock" else lo - 1440
     on = {(k, j): mo.flag("on") for k in range(len(V)) for j in range(n)}
     t = [mo.num(lo, hi + (1440 if mo.relax else 0), "t") for _ in S]
-    travel, used, idles, finish = [], [], [], mo.num(lo, hi + 3000, "finish")
+    travel, used, idles, finish = [], [], [], mo.num(lo, hi + 1440 + span, "finish")
     arcs_of = {}
     for j, s in enumerate(S):
         got = sum(on[k, j] for k in range(len(V)))
@@ -174,14 +193,18 @@ def build(mo: Model, p: NS) -> Built:
         if s.window:
             a, b = s.window
             span_txt = f"{show_time(a, p.style)} to {show_time(b, p.style)}"
-            m.add(t[j] <= b + mo.give(Rule("window", f"{s.id} must start between {span_txt}", 12000, 60,
+            late = b + mo.give(Rule("window", f"{s.id} must start between {span_txt}", 12000, 60,
                                           lambda x, s=s, b=b: (
                 f"Let {s.id} start as late as {show_time(b + x, p.style)} instead of {show_time(b, p.style)}",
-                [put(raw, f"/stops/{s.i}/window/1", show_time(b + x, p.style))]), step=5), 1440))
-            m.add(t[j] >= a - mo.give(Rule("window", f"{s.id} must start between {span_txt}", 12000, 60,
+                [put(raw, f"/stops/{s.i}/window/1", show_time(b + x, p.style))]), step=5), 1440)
+            early = a - mo.give(Rule("window", f"{s.id} must start between {span_txt}", 12000, 60,
                                           lambda x, s=s, a=a: (
                 f"Let {s.id} start as early as {show_time(a - x, p.style)} instead of {show_time(a, p.style)}",
-                [put(raw, f"/stops/{s.i}/window/0", show_time(a - x, p.style))]), step=5), max(5, a - lo)))
+                [put(raw, f"/stops/{s.i}/window/0", show_time(a - x, p.style))]), step=5), max(5, a - lo))
+            # The window only matters if someone goes there.
+            for k in range(len(V)):
+                m.add(t[j] <= late).only_enforce_if(on[k, j])
+                m.add(t[j] >= early).only_enforce_if(on[k, j])
         if s.pin is not None:
             m.add(sum(on[k, j] for k in range(len(V)) if k != s.pin) <= mo.give(Rule(
                 "vehicle", f"{s.id} must go on {V[s.pin].id}", 20000, 0, lambda _, s=s: (
@@ -199,7 +222,7 @@ def build(mo: Model, p: NS) -> Built:
         start_slack = mo.give(Rule("shift", f"{v.id} starts at {show_time(v.start, p.style)}", 14000, 60,
                                    lambda x, v=v: (
             f"Start {v.id} at {show_time(v.start - x, p.style)} instead of {show_time(v.start, p.style)}",
-            [put(raw, f"/vehicles/{v.i}/start", show_time(v.start - x, p.style))]), step=5), min(240, max(5, v.start)))
+            [put(raw, f"/vehicles/{v.i}/start", show_time(v.start - x, p.style))]), step=5), max(5, v.start - lo))
         end_slack = mo.give(Rule("shift", f"{v.id} must be back by {show_time(v.end, p.style)}", 14000, 60,
                                  lambda x, v=v: (
             f"Let {v.id} finish at {show_time(v.end + x, p.style)} instead of {show_time(v.end, p.style)}",
@@ -224,15 +247,15 @@ def build(mo: Model, p: NS) -> Built:
         m.add_circuit(arcs)
         for d, cap in v.cap.items():
             sizes = [s.size.get(d, 0) for s in S]
-            f = _scale(sizes + [cap])
+            f = scale(sizes + [cap])
             unit = "" if d == "load" else f" {d}"
-            m.add(sum(on[k, j] * round(z * f) for j, z in enumerate(sizes)) <= round(cap * f) + mo.give(Rule(
+            m.add(sum(on[k, j] * up(z, f) for j, z in enumerate(sizes)) <= up(cap, f) + mo.give(Rule(
                 "capacity", f"{v.id} carries at most {nice(cap)}{unit}", 22000, max(1, 400 // f),
                 lambda x, v=v, d=d, cap=cap, f=f, unit=unit: (
-                    f"Load {v.id} with {nice(cap + x / f)}{unit} instead of {nice(cap)}",
+                    f"Load {v.id} with {nice(whole(cap + x / f))}{unit} instead of {nice(cap)}",
                     [put(raw, f"/vehicles/{v.i}/capacity" + ("" if d == "load" and not isinstance(
                         raw["vehicles"][v.i]["capacity"], dict) else f"/{esc(d)}"), whole(cap + x / f))])),
-                sum(round(z * f) for z in sizes)))
+                sum(up(z, f) for z in sizes)))
         if v.max_stops:
             m.add(sum(on[k, j] for j in range(n)) <= v.max_stops + mo.give(Rule(
                 "max_stops", f"{v.id} makes at most {plural(v.max_stops, 'stop')}", 16000, 3000,
@@ -246,20 +269,21 @@ def build(mo: Model, p: NS) -> Built:
     held: set[int] = set()
 
     def distance(prev):
+        rows = [(p.vid[v], p.sid[r["stop"]], parse_time(r["start"])) for v, rs in prev["routes"].items() if v in p.vid
+                for r in rs if r["stop"] in p.sid]
+        far = {j: max(abs(at[1] - lo), abs(hi - at[1])) for _, j, at in rows if at[0] == p.style}
+        # Sending a stop to another vehicle, or not at all, outweighs any number of minutes.
+        big = sum(far.values()) + 1
         cost = []
-        for v, rows in prev["routes"].items():
-            for r in rows:
-                j = p.sid.get(r["stop"])
-                if j is None or v not in p.vid:
-                    continue
-                cost.append((1 - on[p.vid[v], j]) * 10000)
-                at = parse_time(r.get("start"))
-                if at and at[0] == p.style:
-                    d = mo.num(0, 5000, "moved")
-                    m.add(d >= t[j] - at[1]).only_enforce_if(on[p.vid[v], j])
-                    m.add(d >= at[1] - t[j]).only_enforce_if(on[p.vid[v], j])
-                    cost.append(d)
-                    held.add(j)
+        for k, j, at in rows:
+            cost.append((1 - on[k, j]) * big)
+            if j in far:
+                d = mo.num(0, far[j], "moved")
+                m.add(d >= t[j] - at[1]).only_enforce_if(on[k, j])
+                m.add(d >= at[1] - t[j]).only_enforce_if(on[k, j])
+                cost.append(d)
+                held.add(j)
+        cost += [on[k, p.sid[s]] * big for s in prev["skipped"] or [] if s in p.sid for k in range(len(V))]
         return sum(cost) if cost else None
 
     seed = (lambda secs: _seed(m, p, NS(on=on, t=t, arcs=arcs_of, idles=idles, finish=finish), secs)) if n > 9 and V and not mo.relax else None
@@ -305,11 +329,11 @@ def _seed(m, p: NS, x: NS, seconds: float) -> None:
         clock.CumulVar(rt.End(k)).SetRange(v.start - lo, v.end - lo)
     dims = sorted({d for v in V for d in v.cap})
     for nth, d in enumerate(dims):
-        f = _scale([s.size.get(d, 0) for s in S] + [v.cap[d] for v in V if d in v.cap])
-        load = lambda i, d=d, f=f: round(S[man.IndexToNode(i)].size.get(d, 0) * f) if man.IndexToNode(i) < n else 0  # noqa: E731
+        f = scale([s.size.get(d, 0) for s in S] + [v.cap[d] for v in V if d in v.cap])
+        load = lambda i, d=d, f=f: up(S[man.IndexToNode(i)].size.get(d, 0), f) if man.IndexToNode(i) < n else 0  # noqa: E731
         keep_alive.append(load)
         rt.AddDimensionWithVehicleCapacity(rt.RegisterUnaryTransitCallback(load), 0,
-                                           [round(v.cap[d] * f) if d in v.cap else 10**9 for v in V], True, f"load{nth}")
+                                           [up(v.cap[d], f) if d in v.cap else 10**12 for v in V], True, f"load{nth}")
     if any(v.max_stops for v in V):
         one = lambda i: int(man.IndexToNode(i) < n)  # noqa: E731
         keep_alive.append(one)
@@ -319,7 +343,11 @@ def _seed(m, p: NS, x: NS, seconds: float) -> None:
         ix = man.NodeToIndex(j)
         if s.window:
             if s.window[1] < lo or s.window[0] > hi:
-                return
+                if not s.optional:
+                    return
+                rt.AddDisjunction([ix], 0)
+                rt.ActiveVar(ix).SetValue(0)
+                continue
             clock.CumulVar(ix).SetRange(max(0, s.window[0] - lo), min(hi, s.window[1]) - lo)
         ok = [k for k, v in enumerate(V) if not s.skills - v.skills and s.pin in (None, k)]
         if s.optional:
@@ -403,7 +431,7 @@ PLAN = F("obj", fields={
     "routes": F("map", "vehicle -> stops in order", req=True, of=F("list", of=F("obj", fields={
         "stop": F("str", req=True), "start": F("time", "when work starts", req=True),
         "arrive": F("time"), "leave": F("time")}))),
-    "skipped": F("list", of=F("str"), default=list)})
+    "skipped": F("list", of=F("str"))})
 
 
 def check(p: NS, plan: dict) -> tuple[list[dict], dict]:
@@ -435,12 +463,17 @@ def check(p: NS, plan: dict) -> tuple[list[dict], dict]:
             st = st[1]
             if s.id in seen:
                 no("serve", f"{s.id} is visited twice")
+            come, go = (parse_time(r[f]) if r.get(f) else None for f in ("arrive", "leave"))
+            if go and go != (p.style, st + s.mins):
+                no("times", f"{s.id} starts at {clock(st)} and takes {s.mins} minutes, so {vid} cannot leave at {r['leave']}")
             seen[s.id] = vid
             leg = p.drive(v.home if prev is None else p.S[prev].at, s.at)
             drive += leg
             if st < free + leg:
                 src = "the depot" if prev is None else p.S[prev].id
                 no("travel", f"{vid} cannot reach {s.id} from {src} by {clock(st)}; earliest is {clock(free + leg)}")
+            if come and not (come[0] == p.style and free + leg <= come[1] <= st):
+                no("times", f"{vid} cannot arrive at {s.id} at {r['arrive']} and start at {clock(st)}")
             if prev is None:
                 depart = st - leg
             else:
@@ -452,7 +485,7 @@ def check(p: NS, plan: dict) -> tuple[list[dict], dict]:
             if s.pin is not None and s.pin != k:
                 no("vehicle", f"{s.id} must go on {p.V[s.pin].id}, not {vid}")
             for d, z in s.size.items():
-                load[d] = load.get(d, 0) + z
+                load[d] = total([load.get(d, 0), z])
             free, prev = st + s.mins, j
         back = free
         if prev is not None and v.back:
@@ -461,8 +494,8 @@ def check(p: NS, plan: dict) -> tuple[list[dict], dict]:
         if prev is not None and back > v.end:
             no("shift", f"{vid} finishes at {clock(back)}, after {clock(v.end)}")
         for d, z in load.items():
-            if d in v.cap and z > v.cap[d] + 1e-6:
-                no("capacity", f"{vid} carries {nice(round(z, 3))}{'' if d == 'load' else ' ' + d}, over {nice(v.cap[d])}")
+            if d in v.cap and dec(z) > dec(v.cap[d]):
+                no("capacity", f"{vid} carries {nice(z)}{'' if d == 'load' else ' ' + d}, over {nice(v.cap[d])}")
         if v.max_stops and len(rows) > v.max_stops:
             no("max_stops", f"{vid} makes {len(rows)} stops, over {v.max_stops}")
         drive_total += drive
@@ -471,7 +504,13 @@ def check(p: NS, plan: dict) -> tuple[list[dict], dict]:
     for s in p.S:
         if s.id not in seen and not s.optional:
             no("serve", f"{s.id} is not visited")
-    notes = []
+        if plan["skipped"] is not None and (s.id in seen) == (s.id in plan["skipped"]):
+            no("skipped", f"{s.id} is on {seen[s.id]}'s route and also skipped" if s.id in seen else
+               f"{s.id} is not visited but not listed in skipped")
+    for n in plan["skipped"] or []:
+        if n not in p.sid:
+            no("unknown", f"skipped has {n!r}, which is not in the problem")
+    notes = unlimited(p.V, p.dims)
     if p.estimated:
         notes.append(f"Travel times are estimates: straight line x {nice(p.estimated['detour'])} at "
                      f"{nice(p.estimated['speed_kmh'])} km/h. Pass travel.minutes for real road times.")
@@ -488,6 +527,8 @@ def changes(p: NS, old: dict, new: dict) -> list[dict]:
         if a.get(s.id) != b.get(s.id):
             say = lambda x: f"{x[0]} at {x[1]}" if x else "not visited"  # noqa: E731
             out.append({"stop": s.id, "was": say(a.get(s.id)), "now": say(b.get(s.id))})
+    if any(s in p.sid for s in a):
+        out += [{"stop": s, "was": f"{v} at {at}", "now": "no longer in the problem"} for s, (v, at) in a.items() if s not in p.sid]
     return out
 
 
@@ -504,8 +545,8 @@ def headline(p: NS) -> list[str]:
     out = []
     for d in sorted({d for v in p.V for d in v.cap}):
         if all(d in v.cap for v in p.V):
-            need, have = sum(s.size.get(d, 0) for s in p.S if not s.optional), sum(v.cap[d] for v in p.V)
+            need, have = total(s.size.get(d, 0) for s in p.S if not s.optional), total(v.cap[d] for v in p.V)
             if need > have:
-                out.append(f"The stops add up to {nice(whole(need))}{'' if d == 'load' else ' ' + d} "
-                           f"and the vehicles carry {nice(whole(have))} in one trip each")
+                out.append(f"The stops add up to {nice(need)}{'' if d == 'load' else ' ' + d} "
+                           f"and the vehicles carry {nice(have)} in one trip each")
     return out

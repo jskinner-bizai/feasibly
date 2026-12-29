@@ -147,3 +147,74 @@ def test_mcp_over_http():
         server.terminate()
         server.wait(10)
     assert cli("mcp", "--http", "nope")[0] == 2
+
+
+# Found in review before the first release
+
+@pytest.mark.parametrize("text,words", [
+    ("[" * 100_000 + "]" * 100_000, "nested too deeply"), ("1" * 5000, "cannot be read"),
+    ('{"kind": "select", "options": [{"id": "\\ud800", "value": 1}]}', "broken Unicode"),
+    ('{"kind": "select", "options": [], "pick": {"min": 1, "min": 0}}', "appears twice"),
+    ('{"kind": "select", "options": [{"id": "a", "value": NaN}]}', "expected a number"),
+])
+def test_odd_json_gets_a_plain_error(text, words):
+    code, out, err = cli("solve", "-", stdin=text)
+    assert code == 2 and err == "" and words in out
+
+
+@pytest.mark.parametrize("seconds", ["nan", "0", "-1", "inf"])
+def test_odd_time_limits(seconds):
+    assert cli("solve", "-", "--time", seconds, stdin=json.dumps(KINDS["select"].EXAMPLE))[0] == 2
+
+
+def test_a_failed_solve_does_not_leave_an_old_answer_behind(tmp_path):
+    good, bad, out = _write(tmp_path, KINDS["select"].EXAMPLE), tmp_path / "bad.json", tmp_path / "r.json"
+    bad.write_text('{"kind": "select"}')
+    assert cli("solve", str(good), "-o", str(out))[0] == 0
+    assert cli("solve", str(bad), "-o", str(out))[0] == 2 and json.loads(out.read_text())["status"] == "bad_input"
+    # Unless that file is also the plan being kept: then it is input, and stays.
+    assert cli("solve", str(good), "-o", str(out))[0] == 0
+    assert cli("solve", str(bad), "--keep", str(out), "-o", str(out))[0] == 2 and json.loads(out.read_text())["status"] == "optimal"
+    assert [f.name for f in tmp_path.iterdir() if f.name.startswith(".")] == []
+
+
+@pytest.mark.parametrize("fix", [{}, 7, {"patch": [{"op": "test", "path": "/kind", "value": "x"}]},
+                                 {"patch": [{"op": "remove", "path": "/people/99"}]}])
+def test_apply_refuses_patches_it_does_not_understand(fix, tmp_path):
+    prob, res = _write(tmp_path, KINDS["roster"].EXAMPLE), tmp_path / "r.json"
+    res.write_text(json.dumps({"fixes": [fix]}))
+    code, out, err = cli("apply", str(prob), str(res))
+    assert code == 2 and err == "" and json.loads(out)["status"] == "bad_input"
+
+
+def test_the_readme_walkthrough(tmp_path):
+    """Every step the README shows, with the output it promises."""
+    prob, res, new, html = (tmp_path / n for n in ("problem.json", "result.json", "fixed.json", "plan.html"))
+    prob.write_text(cli("example", "impossible")[1])
+    code, out, _ = cli("solve", str(prob), "-o", str(res))
+    assert code == 3 and [f["do"] for f in json.loads(out)["fixes"]] == [
+        ["Ask Cal to work despite being unavailable (sun)"], ["Ask Ben to work despite being unavailable (sun)"]]
+    new.write_text(cli("apply", str(prob), str(res), "--fix", "1")[1])
+    assert cli("solve", str(new), "-o", str(res))[0] == 0
+    assert cli("view", str(new), str(res), "-o", str(html))[0] == 0 and "Every rule holds" in html.read_text()
+
+
+def test_http_only_answers_known_hosts(monkeypatch):
+    pytest.importorskip("mcp.server.mcpserver")
+    from starlette.testclient import TestClient
+
+    from feasibly.mcp import build, guard
+
+    ask = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+           "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}
+
+    def codes(names):
+        app = build().streamable_http_app(host="0.0.0.0", stateless_http=True, json_response=True, transport_security=guard(names))
+        with TestClient(app) as c:
+            for host, origin in [("127.0.0.1:8000", None), ("localhost", "http://localhost:3000"), ("evil.test", None),
+                                 ("127.0.0.1:8000", "https://evil.test"), ("plans.example.com", "https://plans.example.com")]:
+                h = {"Host": host, "Accept": "application/json, text/event-stream", **({"Origin": origin} if origin else {})}
+                yield c.post("/mcp", headers=h, json=ask).status_code
+
+    assert list(codes([])) == [200, 200, 421, 403, 421]
+    assert list(codes(["plans.example.com"])) == [200, 200, 421, 403, 200]

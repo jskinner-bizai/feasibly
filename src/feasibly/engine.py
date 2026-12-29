@@ -7,7 +7,7 @@ from typing import Any
 
 from .kinds import KINDS
 from .model import Model, run
-from .patch import apply_patch, order
+from .patch import PatchError, apply_patch, order
 from .spec import F, InputError, Problems, validate
 
 #: Search time is shared: this much of the budget may go on explaining a dead end.
@@ -75,7 +75,7 @@ def _optimise(kind, p, keep: dict | None, seconds: float, workers: int):
         best = list(s.response_proto.solution)
         if expr is None:
             break
-        got = round(s.objective_value)
+        got = s.value(expr)  # exact; the reported objective is a float
         report.append({"goal": name, "proven": status == "optimal"})
         m.clear_objective()
         m.add(expr <= got) if sense == "min" else m.add(expr >= got)
@@ -99,10 +99,13 @@ def solve(problem: dict, keep: dict | None = None, time_limit: float = 10.0, exp
     """Find the best plan for `problem`.
 
     keep: an earlier plan (or solve result). The new plan changes as little of it as possible.
+    time_limit: seconds to search. Explaining a dead end can add up to 60% more.
     Returns a dict whose `status` is optimal, feasible, infeasible or unknown.
     Raises InputError when the problem itself is malformed.
     """
     t0 = time.monotonic()
+    if not 0 < time_limit <= 3600:
+        raise ValueError("time_limit must be above 0 and at most 3600 seconds")
     kind, p = _open(problem)
     old = _read_plan(kind, keep, "/keep") if keep is not None else None
     status, plan, report = _optimise(kind, p, old, time_limit, workers)
@@ -121,7 +124,7 @@ def solve(problem: dict, keep: dict | None = None, time_limit: float = 10.0, exp
         if facts["notes"]:
             out["notes"] = facts["notes"]
     elif status == "infeasible" and explain:
-        out.update(_explain(kind, p, problem, max(2.0, time_limit * _EXPLAIN_SHARE), workers))
+        out.update(_explain(kind, p, problem, max(0.5, time_limit * _EXPLAIN_SHARE), workers))
     elif status == "unknown":
         out["notes"] = [f"No plan found in {time_limit:g}s, and no proof that none exists. Raise the time limit "
                         "or split the problem."]
@@ -168,29 +171,34 @@ def _explain(kind, p, problem: dict, seconds: float, workers: int) -> dict:
             break
         if status == "feasible":
             bent = _trim(problem, rules, bent, end, workers)
-        says, ops = _spell(rules, bent)
-        sig = tuple(sorted(says))
-        if sig not in seen:
+        for more in range(max(rules[i].tries for i, _ in bent)):
+            says, ops = _spell(rules, bent, more)
+            sig = tuple(sorted(says))
+            if sig in seen:
+                continue
             seen.add(sig)
-            if _works(problem, ops, max(0.5, min(3.0, end - time.monotonic())), workers):
+            if _works(problem, ops, max(0.5, min(3.0, end - time.monotonic())), workers) and _replays(problem, ops, workers):
                 out["fixes"].append({"do": says, "patch": ops})
+                break
         # Next time, leave the biggest of these rules alone so the alternatives are really different.
         worst = max(bent, key=lambda b: rules[b[0]].base + rules[b[0]].unit * b[1])[0]
         m.add(mo.tight[worst] == 1)
     if not out["fixes"]:
-        out["notes"] = ["No small change to the bendable rules makes this work. Look at `why`, or widen `may_bend`."
+        out["notes"] = ["Found no small change to the rules in `may_bend` that works. Look at `why`, or widen `may_bend`."
                         if time.monotonic() < end else "Ran out of time looking for fixes. Raise the time limit."]
+    if not out["why"]:
+        out.setdefault("notes", []).append("No plan exists, but the reason could not be narrowed down in the time given.")
     return out
 
 
-def _spell(rules, bent) -> tuple[list[str], list[dict]]:
-    says, ops = [], []
-    for i, amount in bent:
-        text, patch = rules[i].fix(amount)
-        if text not in says:
-            says.append(text)
-        ops += patch
-    return says, order(_merge(ops))
+def _spell(rules, bent, more: int = 0) -> tuple[list[str], list[dict]]:
+    parts = [rules[i].fix(amount + min(more, rules[i].tries - 1)) for i, amount in bent]
+    ops = _merge([op for _, patch in parts for op in patch])
+    final = {(op["op"], op["path"]): op.get("value") for op in ops}
+    # When two rules change the same field, only describe the change that was kept.
+    says = [text for text, patch in parts if all(isinstance(op.get("value"), dict) or final[op["op"], op["path"]] == op.get("value")
+                                                 for op in patch)]
+    return list(dict.fromkeys(says)), order(ops)
 
 
 def _trim(problem, rules, bent, end: float, workers: int):
@@ -225,16 +233,27 @@ def _merge(ops: list[dict]) -> list[dict]:
 
 
 def _deep(a: dict, b: dict) -> dict:
-    return {k: _deep(a[k], b[k]) if k in a and k in b and isinstance(a[k], dict) and isinstance(b[k], dict)
-            else b.get(k, a.get(k)) for k in {**a, **b}}
+    """Both changes at once. `max` goes to the higher value; `need` and skill counts go to the lower one."""
+    out = {**a, **b}
+    for k in a.keys() & b.keys():
+        if isinstance(a[k], dict) and isinstance(b[k], dict):
+            out[k] = _deep(a[k], b[k])
+        else:
+            out[k] = (max if k == "max" else min)(a[k], b[k])
+    return out
 
 
 def _works(problem: dict, ops: list[dict], seconds: float, workers: int) -> bool:
     try:
         r = solve({**apply_patch(problem, ops), "goal": []}, time_limit=seconds, explain=False, workers=workers)
-    except (InputError, KeyError, IndexError):
+    except (InputError, PatchError):
         return False
     return r["status"] in ("optimal", "feasible")
+
+
+def _replays(problem: dict, ops: list[dict], workers: int) -> bool:
+    """One more run exactly as the caller will do it, with their goals. A second is enough to catch a contradiction."""
+    return solve(apply_patch(problem, ops), time_limit=1.0, explain=False, workers=workers)["status"] != "infeasible"
 
 
 def _clashes(mo: Model, end: float) -> list[list[str]]:
@@ -266,6 +285,8 @@ def _clashes(mo: Model, end: float) -> list[list[str]]:
             else:
                 core = smaller
                 n = min(n, len(core))
+        if not core:
+            break
         says = list(dict.fromkeys(rules[i].text for i in sorted(core)))
         found.append(says[:15] + ([f"and {len(says) - 15} more rules"] if len(says) > 15 else []))
         pool = [i for i in pool if i not in set(core)]

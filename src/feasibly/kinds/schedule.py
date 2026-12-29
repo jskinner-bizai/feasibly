@@ -6,14 +6,15 @@ from types import SimpleNamespace as NS
 
 from ..model import Model, Rule
 from ..patch import drop, put
-from ..spec import F, Problems, parse_time, show_time
-from .base import Built, ids, join, known, plural, top
+from ..spec import LAST_CLOCK, F, Problems, dec, fits, parse_time, scale, show_time, up
+from .base import Built, ids, join, known, plural, small_enough, top
 
 NAME = "schedule"
 BLURB = "When each task runs and on what: dependencies, shared resources, deadlines."
-BEND = ("deadline", "earliest", "capacity", "blocked", "at")
-NEVER = ("after",)
+BEND = ("deadline", "earliest", "capacity", "blocked", "at", "start")
+NEVER = ("after", "horizon")
 GOALS = ("finish", "early", "cost")
+YEAR = 366 * 1440
 
 FIELDS = top({
     "start": F("time", "nothing starts before this", req=True),
@@ -23,18 +24,18 @@ FIELDS = top({
         "capacity": F("int", "how much can run at once", default=1, lo=1),
         "blocked": F("list", "[from, to] windows when it cannot be used", default=list,
                      of=F("list", of=F("time"), size=2)),
-        "rate": F("num", "cost per hour in use, for the cost goal", lo=0),
+        "rate": F("num", "cost per unit per hour in use, for the cost goal", lo=0, exact=True),
     })),
     "tasks": F("list", req=True, of=F("obj", fields={
         "id": F("str", req=True),
-        "minutes": F("int", req=True, lo=1),
+        "minutes": F("int", req=True, lo=1, hi=YEAR),
         "uses": F("any", "resources it needs: ['oven'] or {oven: 1}", default=list,
                   alts=[F("list", of=F("str")), F("map", of=F("int", lo=1))]),
         "one_of": F("list", "pick exactly one of these resources, using 1 unit", of=F("str")),
         "after": F("list", "tasks that must finish first: 'mix' or {task: 'mix', gap: 30}", default=list,
                    of=F("any", alts=[F("str"), F("obj", fields={
-                       "task": F("str", req=True), "gap": F("int", "minutes to wait after it", default=0, lo=0),
-                       "max_gap": F("int", "start within this many minutes of it", lo=0)})])),
+                       "task": F("str", req=True), "gap": F("int", "minutes to wait after it", default=0, lo=0, hi=YEAR),
+                       "max_gap": F("int", "start within this many minutes of it", lo=0, hi=YEAR)})])),
         "earliest": F("time"), "deadline": F("time"),
         "at": F("time", "must start exactly then"),
     })),
@@ -90,6 +91,7 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
                 if n > R[rid[u]].cap:
                     errs.add(f"{at}/uses", f"{t['id']!r} needs {n} of {u!r} but its capacity is {R[rid[u]].cap}")
         opts = [rid[u] for k, u in enumerate(t["one_of"] or []) if known(u, rid, f"{at}/one_of/{k}", "resource", errs)]
+        opts = list(dict.fromkeys(opts))
         if t["one_of"] is not None and not t["one_of"]:
             errs.add(f"{at}/one_of", "is empty")
         if set(opts) & set(good):
@@ -105,6 +107,8 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
                 errs.add(path, "a task cannot come after itself")
             elif known(a.get("task"), tid, path, "task", errs):
                 T[i].after.append((k, tid[a["task"]], a["gap"], a["max_gap"]))
+    fits([r.rate for r in R], "/resources", errs)
+    small_enough(len(T), 2000, "/tasks", f"{len(T)} tasks", errs)
     ring = _cycle(T)
     if ring:
         errs.add("/tasks", "these tasks wait for each other in a circle: " + " > ".join(ring))
@@ -112,40 +116,50 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
 
 
 def _cycle(T) -> list[str] | None:
-    state: dict[int, int] = {}
-    trail: list[int] = []
-
-    def visit(i):
-        state[i] = 1
-        trail.append(i)
-        for _, j, _, _ in T[i].after:
-            if state.get(j) == 1:
-                return trail[trail.index(j):] + [j]
-            if j not in state:
-                hit = visit(j)
-                if hit:
-                    return hit
-        state[i] = 2
-        trail.pop()
-        return None
-
-    for i in range(len(T)):
-        if i not in state:
-            hit = visit(i)
-            if hit:
-                return [T[j].id for j in reversed(hit)]
+    """One circle of tasks that wait for each other, or None. No recursion, so long chains are fine."""
+    done: set[int] = set()
+    for first in range(len(T)):
+        trail, at = [first], {first: 0}
+        nexts = [iter(T[first].after)]
+        while trail and first not in done:
+            step = next(nexts[-1], None)
+            if step is None:
+                i = trail.pop()
+                nexts.pop()
+                del at[i]
+                done.add(i)
+            elif step[1] in at:
+                return [T[j].id for j in reversed(trail[at[step[1]]:] + [step[1]])]
+            elif step[1] not in done:
+                at[step[1]] = len(trail)
+                trail.append(step[1])
+                nexts.append(iter(T[step[1]].after))
     return None
 
 
 def build(mo: Model, p: NS) -> Built:
     m, raw = mo.m, p.raw
     show = lambda x: show_time(x, p.style)  # noqa: E731
-    late = max([p.t0] + [b for r in p.R for _, _, b in r.blocks] + [x for t in p.T for x in (t.earliest, t.at) if x])
+    given = [x for t in p.T for x in (t.earliest, t.at, t.deadline) if x is not None]
+    late = max([p.t0] + [b for r in p.R for _, _, b in r.blocks] + given)
     hi = late + sum(t.mins + max([g for _, _, g, _ in t.after], default=0) for t in p.T)
-    s = [mo.num(p.t0, hi, "s") for _ in p.T]
+    lo = p.t0
+    if mo.relax:
+        lo = min([p.t0] + [t.at for t in p.T if t.at is not None]) - 1440
+        lo = max(0, lo) if p.style == "clock" else lo
+    s = [mo.num(lo, hi, "s") for _ in p.T]
     e = [x + t.mins for x, t in zip(s, p.T)]
+    if mo.relax and p.t0 > lo:
+        early = mo.give(Rule("start", f"nothing starts before {show(p.t0)}", 15000, 50, lambda a: (
+            f"Start at {show(p.t0 - a)} instead of {show(p.t0)}", [put(raw, "/start", show(p.t0 - a))])), p.t0 - lo)
+        for x in s:
+            m.add(x >= p.t0 - early)
+    if p.style == "clock" and hi > LAST_CLOCK:
+        over = mo.give(Rule("horizon", f"HH:MM times stop at {show(LAST_CLOCK)}; use full dates for longer plans", 90000), hi)
+        for x in e:
+            m.add(x <= LAST_CLOCK + over)
     pick = {(i, r): mo.flag("pick") for i, t in enumerate(p.T) for r in t.opts}
-    span = hi - p.t0
+    span = hi - lo
     demand: dict[int, list] = {k: [] for k in range(len(p.R))}
     for i, t in enumerate(p.T):
         at = f"/tasks/{t.i}"
@@ -197,37 +211,41 @@ def build(mo: Model, p: NS) -> Built:
                 f"{r.id} does one thing at a time", 20000, 5000, lambda a, r=r: (
                     f"Get {plural(a, 'more')} {r.id} ({r.cap + a} at once instead of {r.cap})".replace("mores", "more"),
                     [put(raw, f"/resources/{r.i}/capacity", r.cap + a)])), total - r.cap))
-        for b, lo, up in r.blocks:
-            bent = mo.give(Rule("blocked", f"{r.id} is not available {show(lo)} to {show(up)}", 16000, 0,
-                                lambda _, r=r, b=b, lo=lo, up=up: (
-                f"Make {r.id} available {show(lo)} to {show(up)}", [drop(f"/resources/{r.i}/blocked/{b}")])), 1)
+        for b, since, until in r.blocks:
+            bent = mo.give(Rule("blocked", f"{r.id} is not available {show(since)} to {show(until)}", 16000, 0,
+                                lambda _, r=r, b=b, since=since, until=until: (
+                f"Make {r.id} available {show(since)} to {show(until)}", [drop(f"/resources/{r.i}/blocked/{b}")])), 1)
             for _, _, i, lit in rows:
                 before, after = mo.flag("before"), mo.flag("after")
-                m.add(e[i] <= lo).only_enforce_if(before)
-                m.add(s[i] >= up).only_enforce_if(after)
+                m.add(e[i] <= since).only_enforce_if(before)
+                m.add(s[i] >= until).only_enforce_if(after)
                 m.add(before + after + (1 - lit if lit is not None else 0) + bent >= 1)
     goals = {}
     if p.T:
-        done = mo.num(p.t0, hi, "done")
+        done = mo.num(lo, hi + max(t.mins for t in p.T), "done")
         m.add_max_equality(done, e)
         goals = {"finish": (done - p.t0, "min"), "early": (sum(s) - p.t0 * len(s), "min")}
     if any(r.rate for r in p.R):
-        goals["cost"] = (sum(lit * round(p.R[r].rate * p.T[i].mins * 100 / 60) for (i, r), lit in pick.items()), "min")
+        # What a task always uses costs the same in every plan, so only the choices matter here.
+        f = scale([r.rate for r in p.R])
+        goals["cost"] = (sum(lit * up(p.R[r].rate, f) * p.T[i].mins for (i, r), lit in pick.items()), "min")
 
     def distance(prev):
         cost = []
-        for tid, row in prev["tasks"].items():
-            i, at = p.tid.get(tid), parse_time(row["start"])
-            if i is None or at[0] != p.style:
-                continue
-            d, moved = mo.num(0, max(span, abs(at[1] - p.t0) + span), "d"), mo.flag("moved")
+        rows = [(p.tid[t], parse_time(row["start"]), row) for t, row in prev["tasks"].items() if t in p.tid]
+        rows = [(i, at, row) for i, at, row in rows if at[0] == p.style]
+        far = {i: abs(at[1] - p.t0) + span for i, at, _ in rows}
+        # One task moved or swapped outweighs any number of minutes.
+        big = sum(far.values()) + 1
+        for i, at, row in rows:
+            d, moved = mo.num(0, far[i], "d"), mo.flag("moved")
             m.add(d >= s[i] - at[1])
             m.add(d >= at[1] - s[i])
             m.add(d == 0).only_enforce_if(~moved)
-            cost += [moved * 10000, d]
+            cost += [moved * big, d]
             for r in p.T[i].opts:
                 if p.R[r].id in (row.get("on") or []):
-                    cost.append((1 - pick[i, r]) * 10000)
+                    cost.append((1 - pick[i, r]) * big)
         return sum(cost) if cost else None
 
     return Built(NS(s=s, pick=pick), goals, distance)
@@ -264,9 +282,8 @@ def check(p: NS, plan: dict) -> tuple[list[dict], dict]:
             no("unknown", f"{tid}: time style does not match the problem")
             continue
         st[i] = at
-        if row.get("end") and parse_time(row["end"])[1] != at + p.T[i].mins:
-            no("minutes", f"{tid} takes {p.T[i].mins} minutes but the plan gives it "
-                          f"{parse_time(row['end'])[1] - at}")
+        if row.get("end") and parse_time(row["end"]) != (style, at + p.T[i].mins):
+            no("minutes", f"{tid} takes {p.T[i].mins} minutes, so it ends at {show(at + p.T[i].mins)}, not {row['end']}")
         named = []
         for r in row.get("on") or []:
             if r in p.rid:
@@ -303,25 +320,25 @@ def check(p: NS, plan: dict) -> tuple[list[dict], dict]:
                     no("after", f"{t.id} starts at {show(a)} but has to wait for {p.T[j].id} until {show(free + gap)}")
                 if most is not None and a > free + most:
                     no("after", f"{t.id} starts {a - free} minutes after {p.T[j].id}, more than {most}")
-    busy, cost = {}, 0.0
+    busy, cost = {}, dec(0)
     for k, r in enumerate(p.R):
         rows = [(st[i], st[i] + p.T[i].mins, p.T[i].uses.get(k, 1), i) for i in on if k in on[i]]
         busy[r.id] = sum((b - a) * n for a, b, n, _ in rows)
-        cost += sum((b - a) for a, b, _, i in rows if k in p.T[i].opts) / 60 * r.rate
+        cost += busy[r.id] * dec(r.rate) / 60
         for a, _, _, i in rows:
             live = [(x, n) for lo, up, n, x in rows if lo <= a < up]
             if sum(n for _, n in live) > r.cap:
                 no("capacity", f"{r.id} is over its limit of {r.cap} at {show(a)}: {join(p.T[x].id for x, _ in live)}")
-        for _, lo, up in r.blocks:
+        for _, since, until in r.blocks:
             for a, b, _, i in rows:
-                if a < up and lo < b:
-                    no("blocked", f"{p.T[i].id} uses {r.id} while it is unavailable ({show(lo)} to {show(up)})")
+                if a < until and since < b:
+                    no("blocked", f"{p.T[i].id} uses {r.id} while it is unavailable ({show(since)} to {show(until)})")
     uniq = list({(x["rule"], x["text"]): x for x in bad}.values())
     info: dict = {"busy_minutes": busy}
     if st:
         info = {"finishes": show(max(st[i] + p.T[i].mins for i in st)), **info}
     if any(r.rate for r in p.R):
-        info["cost"] = round(cost, 2)
+        info["cost"] = round(float(cost), 2)
     return uniq, {"info": info, "notes": []}
 
 
@@ -332,6 +349,8 @@ def changes(p: NS, old: dict, new: dict) -> list[dict]:
         a, b = old["tasks"].get(t.id), new["tasks"].get(t.id)
         if a is None or b is None or a["start"] != b["start"] or (a.get("on") and set(a["on"]) != set(b["on"])):
             out.append({"task": t.id, "was": say(a), "now": say(b)})
+    if any(t in p.tid for t in old["tasks"]):
+        out += [{"task": t, "was": say(r), "now": "no longer in the problem"} for t, r in old["tasks"].items() if t not in p.tid]
     return out
 
 

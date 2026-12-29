@@ -6,9 +6,8 @@ from types import SimpleNamespace as NS
 
 from ..model import Model, Rule
 from ..patch import drop, put
-from ..spec import F, Problems, esc, nice, unknown, whole
-from .base import Built, ids, join, known, top
-from .route import _scale
+from ..spec import F, Problems, dec, esc, fits, nice, scale, total, unknown, up, whole
+from .base import Built, ids, join, known, small_enough, top, unlimited
 
 NAME = "assign"
 BLURB = "Put items into groups: seating, teams, packing, matching work to people or models."
@@ -16,7 +15,7 @@ BEND = ("placed", "capacity", "min", "only", "not", "together", "apart", "tags")
 NEVER = ()
 GOALS = ("score", "fewest_groups", "balance", "cost")
 
-_amount = [F("num", lo=0), F("map", of=F("num", lo=0))]
+_amount = [F("num", lo=0, exact=True), F("map", of=F("num", lo=0, exact=True))]
 
 FIELDS = top({
     "groups": F("list", req=True, of=F("obj", fields={
@@ -25,7 +24,7 @@ FIELDS = top({
         "min": F("int", "fewest items, if the group is used at all", lo=0),
         "tags": F("map", "limits by item tag, e.g. {senior: {min: 1, max: 2}}", default=dict, of=F("obj", fields={
             "min": F("int", lo=0), "max": F("int", lo=0)})),
-        "cost": F("num", "cost of using the group at all", lo=0),
+        "cost": F("num", "cost of using the group at all", lo=0, exact=True),
     })),
     "items": F("list", req=True, of=F("obj", fields={
         "id": F("str", req=True),
@@ -33,7 +32,7 @@ FIELDS = top({
         "tags": F("list", of=F("str"), default=list),
         "only": F("list", "allowed groups", of=F("str")),
         "not": F("list", "forbidden groups", of=F("str"), default=list),
-        "scores": F("map", "how good each group is for this item; missing means 0", of=F("num"), default=dict),
+        "scores": F("map", "how good each group is for this item; missing means 0", of=F("num", exact=True), default=dict),
         "optional": F("bool", "may be left out", default=False),
     })),
     "together": F("list", "these items share a group", default=list, of=F("list", of=F("str"))),
@@ -71,6 +70,11 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
         if not isinstance(it["size"], dict) and len(dims) > 1:
             errs.add(at + "/size", "groups limit several things, so size must name them",
                      "e.g. {" + ", ".join(f"{d}: 1" for d in sorted(dims)) + "}")
+        elif isinstance(it["size"], dict) and dims:
+            for d in size:
+                if d not in dims:
+                    errs.add(f"{at}/size/{esc(d)}", f"no group has a capacity called {d!r}",
+                             "give group capacity as {" + d + ": ...}" if dims == {"size"} else unknown(d, dims))
         for f in ("only", "not"):
             for k, g in enumerate(it[f] or []):
                 known(g, gid, f"{at}/{f}/{k}", "group", errs)
@@ -84,7 +88,12 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
     for f in ("together", "apart"):
         sets[f] = [(k, [iid[n] for j, n in enumerate(names) if known(n, iid, f"/{f}/{k}/{j}", "item", errs)])
                    for k, names in enumerate(c[f])]
-    return NS(raw=raw, G=G, I=items, gid=gid, iid=iid, sets=sets, goal=c["goal"], bend=c["may_bend"])
+    for d in sorted(dims):
+        fits([g.cap.get(d, 0) for g in G] + [it.size.get(d, 0) for it in items], "/items", errs)
+    fits([v for it in items for v in it.scores.values()], "/items", errs)
+    fits([g.cost for g in G], "/groups", errs)
+    small_enough(len(G) * len(items), 40_000, "/items", f"{len(items)} items in {len(G)} groups", errs)
+    return NS(raw=raw, dims=dims, G=G, I=items, gid=gid, iid=iid, sets=sets, goal=c["goal"], bend=c["may_bend"])
 
 
 def build(mo: Model, p: NS) -> Built:
@@ -113,14 +122,14 @@ def build(mo: Model, p: NS) -> Built:
         m.add(count >= used[g])
         for d, cap in grp.cap.items():
             sizes = [it.size.get(d, 0) for it in I]
-            f = _scale(sizes + [cap])
+            f = scale(sizes + [cap])
             unit = "" if d == "size" else f" {d}"
-            m.add(sum(x[i, g] * round(z * f) for i, z in enumerate(sizes)) <= round(cap * f) + mo.give(Rule(
+            m.add(sum(x[i, g] * up(z, f) for i, z in enumerate(sizes)) <= up(cap, f) + mo.give(Rule(
                 "capacity", f"{grp.id} holds {nice(cap)}{unit}", 20000, max(1, 1000 // f),
                 lambda a, grp=grp, d=d, cap=cap, f=f, unit=unit, at=at: (
                     f"Let {grp.id} hold {nice(whole(cap + a / f))}{unit} instead of {nice(cap)}",
                     [put(raw, at + "/capacity" + (f"/{esc(d)}" if isinstance(raw["groups"][grp.i]["capacity"], dict) else ""),
-                         whole(cap + a / f))])), sum(round(z * f) for z in sizes)))
+                         whole(cap + a / f))])), sum(up(z, f) for z in sizes)))
         if grp.min:
             m.add(count >= grp.min * used[g] - mo.give(Rule("min", f"{grp.id} needs at least {grp.min} if used", 15000, 3000,
                                                        lambda a, grp=grp, at=at: (
@@ -154,8 +163,8 @@ def build(mo: Model, p: NS) -> Built:
     goals = {"fewest_groups": (sum(used), "min")}
     vals = [v for it in I for v in it.scores.values()]
     if vals:
-        f = _scale(vals)
-        goals["score"] = (sum(x[i, g] * round(v * f) for i, it in enumerate(I) for g, v in it.scores.items()), "max")
+        f = scale(vals)
+        goals["score"] = (sum(x[i, g] * up(v, f) for i, it in enumerate(I) for g, v in it.scores.items()), "max")
     if len(G) > 1:
         top_n, low = mo.num(0, len(I)), mo.num(0, len(I))
         for g in range(len(G)):
@@ -163,12 +172,13 @@ def build(mo: Model, p: NS) -> Built:
             m.add(sum(x[i, g] for i in range(len(I))) >= low)
         goals["balance"] = (top_n - low, "min")
     if any(g.cost for g in G):
-        f = _scale([g.cost for g in G])
-        goals["cost"] = (sum(used[k] * round(g.cost * f) for k, g in enumerate(G)), "min")
+        f = scale([g.cost for g in G])
+        goals["cost"] = (sum(used[k] * up(g.cost, f) for k, g in enumerate(G)), "min")
 
     def distance(prev):
         was = [(p.iid[i], p.gid[g]) for i, g in prev["assignments"].items() if i in p.iid and g in p.gid]
-        return sum(1 - x[k] for k in was) if was else None
+        out = [p.iid[i] for i in prev["left_out"] or [] if i in p.iid]
+        return sum(1 - x[k] for k in was) + sum(x[i, g] for i in out for g in range(len(G))) if was or out else None
 
     return Built(x, goals, distance)
 
@@ -185,7 +195,7 @@ def extract(value, b: Built, p: NS) -> dict:
 
 
 PLAN = F("obj", fields={"assignments": F("map", "item -> group", req=True, of=F("str")),
-                        "left_out": F("list", of=F("str"), default=list)})
+                        "left_out": F("list", of=F("str"))})
 
 
 def check(p: NS, plan: dict) -> tuple[list[dict], dict]:
@@ -196,7 +206,7 @@ def check(p: NS, plan: dict) -> tuple[list[dict], dict]:
 
     inside: dict[int, list[NS]] = {g: [] for g in range(len(p.G))}
     where: dict[int, int] = {}
-    score = 0
+    scores = []
     for iid, gid in plan["assignments"].items():
         if iid not in p.iid or gid not in p.gid:
             no("unknown", f"{iid!r} in {gid!r}: not in the problem")
@@ -204,7 +214,7 @@ def check(p: NS, plan: dict) -> tuple[list[dict], dict]:
         it, g = p.I[p.iid[iid]], p.gid[gid]
         where[p.iid[iid]] = g
         inside[g].append(it)
-        score += it.scores.get(g, 0)
+        scores.append(it.scores.get(g, 0))
         if it.only is not None and g not in it.only:
             no("only", f"{iid} is in {gid}, which is not one of its allowed groups")
         if g in it.bans:
@@ -212,12 +222,18 @@ def check(p: NS, plan: dict) -> tuple[list[dict], dict]:
     for i, it in enumerate(p.I):
         if i not in where and not it.optional:
             no("placed", f"{it.id} has no place")
+        if plan["left_out"] is not None and (i in where) == (it.id in plan["left_out"]):
+            no("left_out", f"{it.id} is in {p.G[where[i]].id} and also left out" if i in where else
+               f"{it.id} has no place but is not listed in left_out")
+    for n in plan["left_out"] or []:
+        if n not in p.iid:
+            no("unknown", f"left_out has {n!r}, which is not in the problem")
     for g, members in inside.items():
         grp = p.G[g]
         for d, cap in grp.cap.items():
-            z = sum(it.size.get(d, 0) for it in members)
-            if z > cap + 1e-6:
-                no("capacity", f"{grp.id} holds {nice(round(z, 3))}, over {nice(cap)}{'' if d == 'size' else ' ' + d}")
+            z = total(it.size.get(d, 0) for it in members)
+            if dec(z) > dec(cap):
+                no("capacity", f"{grp.id} holds {nice(z)}, over {nice(cap)}{'' if d == 'size' else ' ' + d}")
         if members and len(members) < grp.min:
             no("min", f"{grp.id} has {len(members)}, under {grp.min}")
         for t, lim in grp.tags.items():
@@ -235,15 +251,16 @@ def check(p: NS, plan: dict) -> tuple[list[dict], dict]:
             no("apart", f"{join(p.I[i].id for i in team)} are not all apart")
     info = {"group_sizes": {p.G[g].id: len(v) for g, v in inside.items()}}
     if any(it.scores for it in p.I):
-        info["score"] = whole(score)
+        info["score"] = total(scores)
     if any(g.cost for g in p.G):
-        info["cost"] = whole(sum(p.G[g].cost for g, v in inside.items() if v))
-    return bad, {"info": info, "notes": []}
+        info["cost"] = total(p.G[g].cost for g, v in inside.items() if v)
+    return bad, {"info": info, "notes": unlimited(p.G, p.dims)}
 
 
 def changes(p: NS, old: dict, new: dict) -> list[dict]:
     a, b = old["assignments"], new["assignments"]
-    return [{"item": it.id, "was": a.get(it.id, "left out"), "now": b.get(it.id, "left out")}
+    gone = [{"item": i, "was": g, "now": "no longer in the problem"} for i, g in a.items() if i not in p.iid]
+    return (gone if len(gone) < len(a) else []) + [{"item": it.id, "was": a.get(it.id, "left out"), "now": b.get(it.id, "left out")}
             for it in p.I if a.get(it.id) != b.get(it.id)]
 
 
@@ -256,7 +273,7 @@ def headline(p: NS) -> list[str]:
     out = []
     for d in sorted({d for g in p.G for d in g.cap}):
         if all(d in g.cap for g in p.G):
-            need, have = sum(it.size.get(d, 0) for it in p.I if not it.optional), sum(g.cap[d] for g in p.G)
+            need, have = total(it.size.get(d, 0) for it in p.I if not it.optional), total(g.cap[d] for g in p.G)
             if need > have:
-                out.append(f"The items add up to {nice(whole(need))} {d} and the groups hold {nice(whole(have))}")
+                out.append(f"The items add up to {nice(need)} {d} and the groups hold {nice(have)}")
     return out

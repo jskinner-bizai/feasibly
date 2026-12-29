@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import re
+import threading
 from typing import Annotated, Any, Literal
 
 from . import __version__, engine
@@ -15,9 +18,14 @@ Call planning_guide for a kind first; it lists the fields. If a plan is impossib
 which rules collide and offers fixes that were tested and work."""
 
 
+#: Each solve uses several threads, so a busy server lines requests up instead of running them all at once.
+_turns = threading.BoundedSemaphore(2)
+
+
 def _safe(fn, *args, **kw) -> dict:
     try:
-        return fn(*args, **kw)
+        with _turns:
+            return fn(*args, **kw)
     except InputError as e:
         return {"status": "bad_input", "errors": e.errors, "help": "call planning_guide(kind) for every field"}
 
@@ -54,13 +62,26 @@ def build():
     return app
 
 
-def serve(http: str | None = None) -> None:
+def guard(names: list[str]):
+    """Only answer requests addressed to localhost or a listed name, so a web page cannot reach the server through a browser."""
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    names = ["localhost", "127.0.0.1", "[::1]", *names]
+    return TransportSecuritySettings(
+        allowed_hosts=[h for n in names for h in ((n,) if re.search(r":\d+$", n) else (n, f"{n}:*"))],
+        allowed_origins=[f"{way}://{h}" for n in names for way in ("http", "https")
+                         for h in ((n,) if re.search(r":\d+$", n) else (n, f"{n}:*"))])
+
+
+def serve(http: str | None = None, allow: list[str] | None = None) -> None:
     """stdio by default; `http` as HOST:PORT serves Streamable HTTP at /mcp, keeping no state between calls."""
     if http is None:
         build().run("stdio")
         return
     host, _, port = http.rpartition(":")
-    build().run("streamable-http", host=host or "127.0.0.1", port=int(port), stateless_http=True, json_response=True)
+    extra = [h.strip() for h in os.environ.get("FEASIBLY_ALLOW_HOSTS", "").split(",") if h.strip()]
+    build().run("streamable-http", host=host.strip("[]") or "127.0.0.1", port=int(port), stateless_http=True, json_response=True,
+                max_request_body_size=1_000_000, transport_security=guard((allow or []) + extra))
 
 
 assert set(KINDS) == {"roster", "route", "schedule", "assign", "select"}

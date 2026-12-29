@@ -58,6 +58,7 @@ CASES = [
     ("roster 50 people x 28 days", roster(50, 28)),
     ("route 10 stops, 2 vans", route(10, 2)), ("route 20 stops, 3 vans", route(20, 3)),
     ("route 40 stops, 4 vans", route(40, 4)), ("route 60 stops, 5 vans", route(60, 5)),
+    ("route 80 stops, 6 vans", route(80, 6)),
     ("schedule 6 jobs x 6 machines", schedule(6, 6)), ("schedule 10 jobs x 10 machines", schedule(10, 10)),
     ("assign 60 items to 8 groups", assign(60, 8)), ("assign 200 items to 20 groups", assign(200, 20)),
 ]

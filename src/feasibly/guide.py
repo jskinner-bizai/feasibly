@@ -38,3 +38,19 @@ PLANS = {
     "assign": '{"assignments": {"Tom": "Table 1"}}',
     "select": '{"picked": ["email series"]}',
 }
+
+#: A roster with no answer, to show what a dead end looks like.
+IMPOSSIBLE = {
+    "kind": "roster",
+    "name": "Cafe week with too few key holders on Sunday",
+    "shifts": [
+        {"id": "open", "start": "07:00", "end": "15:00", "dates": "2027-01-04/2027-01-10", "skills": {"keys": 1}},
+        {"id": "close", "start": "14:00", "end": "22:00", "dates": "2027-01-04/2027-01-10", "skills": {"keys": 1}},
+    ],
+    "people": [
+        {"id": "Ana", "skills": ["keys"], "max_hours": 40},
+        {"id": "Ben", "skills": ["keys"], "max_hours": 40, "unavailable": ["sun"]},
+        {"id": "Cal", "skills": ["keys"], "max_hours": 40, "unavailable": ["wed", "sun"]},
+    ],
+    "rules": {"min_rest_hours": 11, "max_shifts_per_day": 1},
+}

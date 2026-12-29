@@ -6,31 +6,59 @@ import copy
 from typing import Any
 
 
+class PatchError(ValueError):
+    """The patch is malformed or does not fit the document."""
+
+
+def _index(key: str, size: int, path: str) -> int:
+    if not key.isdecimal() or int(key) >= size:
+        raise PatchError(f"no entry {key!r} in the list at {path}")
+    return int(key)
+
+
 def _walk(doc: Any, path: str):
+    if not isinstance(path, str) or not path.startswith("/"):
+        raise PatchError(f"{path!r} is not a path; paths start with /")
     parts = [p.replace("~1", "/").replace("~0", "~") for p in path.split("/")[1:]]
     for p in parts[:-1]:
-        doc = doc[int(p)] if isinstance(doc, list) else doc[p]
+        if isinstance(doc, list):
+            doc = doc[_index(p, len(doc), path)]
+        elif isinstance(doc, dict) and p in doc:
+            doc = doc[p]
+        else:
+            raise PatchError(f"nothing at {path}")
+    if not isinstance(doc, (dict, list)):
+        raise PatchError(f"nothing at {path}")
     return doc, parts[-1]
 
 
 def apply_patch(doc: Any, ops: list[dict]) -> Any:
-    """Return a patched copy. The input is left alone."""
+    """Return a patched copy. The input is left alone. Raises PatchError when the patch does not fit."""
     doc = copy.deepcopy(doc)
+    if not isinstance(ops, list):
+        raise PatchError("a patch is a list of operations")
     for op in ops:
-        parent, key = _walk(doc, op["path"])
+        do = op.get("op") if isinstance(op, dict) else None
+        if do not in ("add", "remove", "replace"):
+            raise PatchError(f"unsupported operation {do!r}; use add, remove or replace")
+        if do != "remove" and "value" not in op:
+            raise PatchError(f"{do} needs a value")
+        parent, key = _walk(doc, op.get("path"))
+        value = copy.deepcopy(op.get("value"))
         if isinstance(parent, list):
-            if op["op"] == "add":
-                parent.append(op["value"]) if key == "-" else parent.insert(int(key), op["value"])
-            elif op["op"] == "remove":
-                parent.pop(int(key))
+            if do == "add":
+                parent.insert(len(parent) if key == "-" else _index(key, len(parent) + 1, op["path"]), value)
+            elif do == "remove":
+                parent.pop(_index(key, len(parent), op["path"]))
             else:
-                parent[int(key)] = op["value"]
-        elif op["op"] == "remove":
-            del parent[key]
+                parent[_index(key, len(parent), op["path"])] = value
         else:
-            if op["op"] == "replace" and key not in parent:
-                raise KeyError(f"nothing to replace at {op['path']}")
-            parent[key] = copy.deepcopy(op["value"])
+            if do != "add" and key not in parent:
+                raise PatchError(f"nothing to {do} at {op['path']}")
+            if do == "remove":
+                del parent[key]
+            else:
+                parent[key] = value
     return doc
 
 
