@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import tempfile
 
 from . import __version__
 from .engine import check, solve
-from .guide import guide, kinds_text
+from .guide import IMPOSSIBLE, guide, kinds_text
 from .kinds import KINDS
-from .patch import apply_patch
+from .patch import PatchError, apply_patch
 from .spec import InputError, to_schema, unknown
 
 OK, BAD_INPUT, NO_PLAN, NO_ANSWER, BROKEN_RULES = 0, 2, 3, 4, 5
@@ -20,6 +22,7 @@ Rosters, routes, schedules and other plans that hold up.
 
   feasibly kinds                         what it can plan
   feasibly guide roster                  every field for one kind, plus an example
+  feasibly example roster                a problem to start from (`example impossible` is one with no answer)
   feasibly solve problem.json -o result.json         find the best plan
   feasibly solve problem.json --keep result.json     re-plan, changing as little as possible
   feasibly check problem.json plan.json  test a plan from anywhere, without solving
@@ -53,17 +56,48 @@ def _load(path: str, what: str):
     except UnicodeDecodeError:
         raise Usage(f"{what}: {path!r} is not UTF-8 text") from None
     try:
-        return json.loads(text)
+        return json.loads(text, object_pairs_hook=_once)
     except json.JSONDecodeError as e:
         raise Usage(f"{what}: {path!r} is not valid JSON: {e.msg} at line {e.lineno}, column {e.colno}") from None
+    except RecursionError:
+        raise Usage(f"{what}: {path!r} is nested too deeply") from None
+    except ValueError as e:
+        raise Usage(f"{what}: {path!r} cannot be read: {str(e).split(';')[0]}") from None
+
+
+def _once(pairs: list) -> dict:
+    """JSON lets a key repeat and keeps the last one. In a plan that is always a mistake."""
+    out = dict(pairs)
+    if len(out) < len(pairs):
+        names = [k for k, _ in pairs]
+        raise ValueError(f"the key {next(k for k in names if names.count(k) > 1)!r} appears twice in one object")
+    return out
 
 
 def _save(path: str, text: str) -> None:
+    """Write all of it or none of it."""
     try:
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(text)
+        if os.path.exists(path) and not os.path.isfile(path):  # such as /dev/null
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            return
+        fd, part = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=".feasibly-")
+        try:
+            with open(fd, "w", encoding="utf-8") as f:
+                f.write(text)
+            os.chmod(part, os.stat(path).st_mode & 0o777 if os.path.exists(path) else 0o666 & ~_umask())
+            os.replace(part, path)
+        except BaseException:
+            os.unlink(part)
+            raise
     except OSError as e:
         raise Usage(f"--out: cannot write {path!r}: {e.strerror}") from None
+
+
+def _umask() -> int:
+    now = os.umask(0)
+    os.umask(now)
+    return now
 
 
 def dump(obj: dict) -> str:
@@ -113,7 +147,8 @@ def _parser() -> argparse.ArgumentParser:
     s = cmd("solve", "find the best plan, or explain why there is none")
     s.add_argument("problem")
     s.add_argument("--keep", metavar="PLAN", help="an earlier plan or result; change as little of it as possible")
-    s.add_argument("--time", type=float, default=10, metavar="SECONDS", help="search limit (default 10)")
+    s.add_argument("--time", type=float, default=10, metavar="SECONDS",
+                   help="search limit (default 10). Explaining a dead end can take 60%% more")
     s.add_argument("--no-explain", action="store_true", help="skip why and fixes when there is no plan")
     s.add_argument("-o", "--out", metavar="FILE", help="also write the JSON result to a file")
     fmt(s)
@@ -136,10 +171,15 @@ def _parser() -> argparse.ArgumentParser:
     s = cmd("mcp", "serve the same tools over MCP (needs: pip install 'mcp>=2')")
     s.add_argument("--http", metavar="HOST:PORT", help="serve over HTTP at /mcp instead of standard input. No login: put it "
                    "behind your own proxy before opening it to the internet")
+    s.add_argument("--allow-host", action="append", default=[], metavar="NAME",
+                   help="with --http: also answer requests sent to this host name. Only localhost is answered by default")
     return ap
 
 
 def _run(a: argparse.Namespace) -> int:
+    if a.cmd == "example" and a.kind == "impossible":
+        print(json.dumps(IMPOSSIBLE, indent=2))
+        return OK
     if a.cmd in ("guide", "example", "schema") and a.kind not in KINDS:
         raise InputError([{"path": "/kind", "message": f"unknown kind {a.kind!r}", "hint": unknown(a.kind, KINDS) or ""}])
     if a.cmd == "kinds":
@@ -155,13 +195,21 @@ def _run(a: argparse.Namespace) -> int:
 
         if a.http and not a.http.rpartition(":")[2].isdigit():
             raise Usage("--http needs HOST:PORT, for example 127.0.0.1:8000")
-        serve(a.http)
+        if a.http and (bad := [h for h in a.allow_host if "/" in h or not h]):
+            raise Usage(f"--allow-host takes a host name, without https:// or a path, not {bad[0]!r}")
+        serve(a.http, a.allow_host)
     elif a.cmd == "apply":
         problem, r = _load(a.problem, "problem"), _load(a.result, "result")
         fixes = r.get("fixes") if isinstance(r, dict) else None
-        if not fixes or not 1 <= a.fix <= len(fixes):
-            raise Usage(f"--fix {a.fix}: the result has {len(fixes or [])} fixes")
-        print(json.dumps(apply_patch(problem, fixes[a.fix - 1]["patch"]), indent=2, ensure_ascii=False))
+        fixes = fixes if isinstance(fixes, list) else []
+        if not 1 <= a.fix <= len(fixes):
+            raise Usage(f"--fix {a.fix}: the result has {len(fixes)} fixes")
+        fix = fixes[a.fix - 1]
+        try:
+            fixed = apply_patch(problem, fix.get("patch") if isinstance(fix, dict) else None)
+        except PatchError as e:
+            raise Usage(f"--fix {a.fix} does not fit this problem: {e}") from None
+        print(json.dumps(fixed, indent=2, ensure_ascii=False))
     elif a.cmd == "view":
         from .view import page
 
@@ -180,8 +228,8 @@ def _run(a: argparse.Namespace) -> int:
             print(dump(r))
         return OK if r["valid"] else BROKEN_RULES
     elif a.cmd == "solve":
-        if a.time <= 0:
-            raise Usage("--time must be above zero")
+        if not 0 < a.time <= 3600:
+            raise Usage("--time must be above zero and at most 3600")
         problem = _load(a.problem, "problem")
         keep = _load(a.keep, "--keep") if a.keep else None
         r = solve(problem, keep=keep, time_limit=a.time, explain=not a.no_explain)
@@ -200,12 +248,23 @@ def main(argv: list[str] | None = None) -> int:
         return OK
     try:
         return _run(a)
-    except InputError as e:
-        print(dump({"status": "bad_input", "errors": e.errors, "help": "feasibly guide <kind> lists every field"}))
+    except (InputError, Usage) as e:
+        err = {"status": "bad_input", "errors": [{"message": str(e)}]}
+        if isinstance(e, InputError):
+            err = {"status": "bad_input", "errors": e.errors, "help": "feasibly guide <kind> lists every field"}
+        reused = a.cmd == "solve" and a.out and any(f and f != "-" and os.path.abspath(f) == os.path.abspath(a.out)
+                                                    for f in (a.problem, a.keep))
+        if a.cmd == "solve" and a.out and not reused and not str(e).startswith("--out"):
+            try:
+                _save(a.out, dump(err) + "\n")  # an old plan left in the file would look like the answer
+            except Usage as also:
+                err["errors"].append({"message": str(also)})
+        print(dump(err))
         return BAD_INPUT
-    except Usage as e:
-        print(dump({"status": "bad_input", "errors": [{"message": str(e)}]}))
-        return BAD_INPUT
+    except RuntimeError as e:
+        print(dump({"status": "error", "errors": [{"message": str(e)}],
+                    "help": "this is a bug in feasibly: please report it with the problem file"}))
+        return 1
     except BrokenPipeError:
         sys.stderr.close()
         return OK

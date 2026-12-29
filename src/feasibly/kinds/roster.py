@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import datetime as dt
+import math
 from types import SimpleNamespace as NS
 
 from ..model import Model, Rule
 from ..patch import drop, put
-from ..spec import F, Problems, day_of, esc, minutes_at, nice, parse_date, parse_time, show_time, whole
-from .base import Built, ids, join, known, plural, top
+from ..spec import F, Problems, day_of, dec, esc, minutes_at, nice, parse_date, parse_time, scale, show_time, up, whole
+from .base import Built, ids, join, known, plural, small_enough, top
 
 NAME = "roster"
 BLURB = "Who works which shift: availability, skills, hours, rest, fairness."
@@ -16,6 +17,7 @@ BEND = ("need", "max_hours", "min_hours", "unavailable", "max_shifts_per_day", "
 NEVER = ("skill", "rest", "overlap", "max_days_in_row")
 GOALS = ("requests", "fair", "cost")
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_NAMES = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 _when = "shift id, date, 'date/date' range, weekday such as 'sat', or {start, end}"
 _skills = F("map", "at least this many people with each skill", of=F("int", lo=0))
@@ -25,7 +27,7 @@ FIELDS = top({
         "id": F("str", req=True),
         "start": F("time", "ISO time, or HH:MM when `dates` is given", req=True),
         "end": F("time", "an HH:MM end at or before the start means the next day", req=True),
-        "need": F("int", "people on the shift: exactly this many, unless `max` is higher", default=1, lo=0),
+        "need": F("int", "people on the shift: exactly this many, unless `max` is higher", default=1, lo=0, hi=10000),
         "max": F("int", "allow up to this many", lo=0),
         "skills": _skills,
         "dates": F("any", "repeat this shift: a list of dates or 'first/last'. Ids become id@date",
@@ -39,18 +41,18 @@ FIELDS = top({
         "id": F("str", req=True),
         "skills": F("list", of=F("str"), default=list),
         "max_hours": F("num", "over the whole roster", lo=0),
-        "max_hours_per_week": F("num", "Monday to Sunday", lo=0),
+        "max_hours_per_week": F("num", "Monday to Sunday. A shift over midnight on Sunday counts in both weeks", lo=0),
         "min_hours": F("num", "over the whole roster", lo=0),
-        "unavailable": F("list", _when + ". A day also blocks a night shift that runs into it",
+        "unavailable": F("list", _when + ". A day also blocks a shift that runs into it",
                          of=F("any"), default=list),
         "prefers": F("list", _when, of=F("any"), default=list),
         "avoids": F("list", _when, of=F("any"), default=list),
-        "rate": F("num", "pay per hour, used by the cost goal", lo=0),
+        "rate": F("num", "pay per hour, used by the cost goal", lo=0, exact=True),
     })),
     "rules": F("obj", fields={
         "min_rest_hours": F("num", "between the end of one shift and the start of the next", default=0, lo=0),
-        "max_days_in_row": F("int", lo=1),
-        "max_shifts_per_day": F("int", lo=1),
+        "max_days_in_row": F("int", "a shift counts on the day it starts", lo=1),
+        "max_shifts_per_day": F("int", "a shift counts on the day it starts", lo=1),
     }, default=lambda: {"min_rest_hours": 0, "max_days_in_row": None, "max_shifts_per_day": None}),
     "fixed": F("list", "assignments already promised", default=list, of=F("obj", fields={
         "person": F("str", req=True), "shift": F("str", req=True)})),
@@ -102,7 +104,13 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
             if a[0] != "clock" or b[0] != "clock":
                 errs.add(at, "with `dates`, start and end must be HH:MM")
                 continue
-            for d in _dates(s["dates"], at + "/dates", errs):
+            if a[1] >= 1440:
+                errs.add(at + "/start", "with `dates`, start must be before 24:00", "move the date on by a day instead")
+                continue
+            days = _dates(s["dates"], at + "/dates", errs)
+            for d in sorted({d for d in days if days.count(d) > 1}):
+                errs.add(at + "/dates", f"lists {d} twice")
+            for d in dict.fromkeys(days):
                 if s["on"] and DAYS[d.weekday()] not in s["on"]:
                     continue
                 iso, o = d.isoformat(), (s["overrides"] or {}).get(d.isoformat()) or {}
@@ -113,15 +121,20 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
                 cap = o["max"] if o.get("max") is not None else s["max"] if s["max"] is not None else None
                 rows.append(NS(id=f"{s['id']}@{iso}", t=s["id"], i=i, date=iso, start=minutes_at(d, a[1]),
                                end=minutes_at(d, end), need=need, cap=cap,
-                               skills=o.get("skills") or s["skills"] or {}))
+                               skills=o["skills"] if o.get("skills") is not None else s["skills"] or {}))
             for k in s["overrides"] or {}:
                 if parse_date(k) is None:
                     errs.add(f"{at}/overrides/{esc(k)}", "override keys must be dates")
+                elif parse_date(k) not in days:
+                    errs.add(f"{at}/overrides/{esc(k)}", f"shift {s['id']!r} does not run on {k}")
         else:
             if a[0] != "date" or b[0] != "date":
                 errs.add(at, "start and end need a date as well as a time",
                          "use '2027-01-04T07:00', or add `dates` to repeat an HH:MM shift")
                 continue
+            for f in ("overrides", "on"):
+                if s[f]:
+                    errs.add(f"{at}/{f}", f"`{f}` only works with `dates`", "change the shift itself instead")
             if b[1] <= a[1]:
                 errs.add(at, f"shift {s['id']!r} ends before it starts")
                 continue
@@ -129,6 +142,7 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
                            cap=s["max"], skills=s["skills"] or {}))
         for r in rows:
             r.mins = r.end - r.start
+            r.weeks = _by_week(r.start, r.end)
             r.cap = r.need if r.cap is None else r.cap
             if r.cap < r.need:
                 errs.add(at, f"{r.id}: max {r.cap} is below need {r.need}")
@@ -136,12 +150,17 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
                 if n > r.cap:
                     errs.add(at + "/skills", f"{r.id}: wants {n} with skill {k!r} but at most {r.cap} people")
         shifts += rows
+    small_enough(len(c["people"]) * len(shifts), 40_000, "/shifts", f"{len(shifts)} shifts for {len(c['people'])} people", errs)
     known_skills = {k for p in c["people"] for k in p["skills"]}
     for i, s in enumerate(c["shifts"]):
         for k in s["skills"] or {}:
             if k not in known_skills:
                 known(k, known_skills, f"/shifts/{i}/skills/{esc(k)}", "person with the skill", errs)
-    by_id = {s.id: j for j, s in enumerate(shifts)}
+    by_id: dict[str, int] = {}
+    for j, s in enumerate(shifts):
+        if s.id in by_id:
+            errs.add(f"/shifts/{s.i}/id", f"two shifts end up with the id {s.id!r}")
+        by_id[s.id] = j
 
     def hits(e, path: str, touch: bool) -> list[int]:
         """Shift indexes an availability or preference entry covers."""
@@ -157,15 +176,15 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
             if e in tmpl:
                 return [j for j, s in enumerate(shifts) if s.t == e]
             days = None
-            if e.lower()[:3] in DAYS and e.isalpha():
-                want = DAYS.index(e.lower()[:3])
+            named = [n for n, name in enumerate(_NAMES) if len(e) >= 3 and name.startswith(e.lower())]
+            if named:
+                want = named[0]
                 days = lambda d: d.weekday() == want  # noqa: E731
             elif parse_date(e.split("/")[0]):
                 span = set(_dates(e, path, errs))
                 days = lambda d: d in span  # noqa: E731
             if days:
-                return [j for j, s in enumerate(shifts)
-                        if days(day_of(s.start)) or (touch and days(day_of(s.end - 1)))]
+                return [j for j, s in enumerate(shifts) if any(map(days, _days(s) if touch else [day_of(s.start)]))]
         errs.add(path, f"cannot match {e!r} to a shift, date, weekday or window",
                  (lambda h: h and f"did you mean {h!r}?")(__import__("difflib").get_close_matches(
                      str(e), list(tmpl) + list(by_id), n=1, cutoff=0.55) or None) if isinstance(e, str) else None)
@@ -176,9 +195,10 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
         at = f"/people/{i}"
         people.append(NS(
             id=p["id"], i=i, skills=set(p["skills"]),
-            max=None if p["max_hours"] is None else round(p["max_hours"] * 60),
-            week=None if p["max_hours_per_week"] is None else round(p["max_hours_per_week"] * 60),
-            min=None if p["min_hours"] is None else round(p["min_hours"] * 60), rate=p["rate"] or 0,
+            # Part of a minute never bends a limit: caps round down, promises round up.
+            max=None if p["max_hours"] is None else math.floor(dec(p["max_hours"]) * 60),
+            week=None if p["max_hours_per_week"] is None else math.floor(dec(p["max_hours_per_week"]) * 60),
+            min=None if p["min_hours"] is None else math.ceil(dec(p["min_hours"]) * 60), rate=p["rate"] or 0,
             off=[(k, e, hits(e, f"{at}/unavailable/{k}", True)) for k, e in enumerate(p["unavailable"])],
             likes=sorted({j for k, e in enumerate(p["prefers"]) for j in hits(e, f"{at}/prefers/{k}", False)}),
             dislikes=sorted({j for k, e in enumerate(p["avoids"]) for j in hits(e, f"{at}/avoids/{k}", False)})))
@@ -195,17 +215,34 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
             groups[g].append((k, [who[n] for n in good]))
     r = c["rules"]
     return NS(raw=raw, shifts=shifts, people=people, who=who, by_id=by_id, fixed=fixed, groups=groups,
-              rest=round(r["min_rest_hours"] * 60), row=r["max_days_in_row"], per_day=r["max_shifts_per_day"],
+              rest=math.ceil(dec(r["min_rest_hours"]) * 60), row=r["max_days_in_row"], per_day=r["max_shifts_per_day"],
               goal=c["goal"], bend=c["may_bend"])
 
 
 def _hrs(m: int) -> str:
-    return nice(m / 60) + "h"
+    return nice(round(m / 60, 2)) + "h"
 
 
 def _week(m: int) -> dt.date:
     d = day_of(m)
     return d - dt.timedelta(days=d.weekday())
+
+
+def _days(s) -> list[dt.date]:
+    """Every calendar day a shift touches."""
+    first = day_of(s.start)
+    return [first + dt.timedelta(days=n) for n in range((day_of(s.end - 1) - first).days + 1)]
+
+
+def _by_week(start: int, end: int) -> dict[dt.date, int]:
+    """Minutes of a shift that fall in each Monday-to-Sunday week."""
+    out = {}
+    while start < end:
+        monday = _week(start)
+        cut = min(end, minutes_at(monday + dt.timedelta(days=7), 0))
+        out[monday] = cut - start
+        start = cut
+    return out
 
 
 def _say(e) -> str:
@@ -214,7 +251,7 @@ def _say(e) -> str:
 
 def _targets(p: NS) -> list[int]:
     """A fair share of the hours for each person, in proportion to how much they can work."""
-    weeks = len({_week(s.start) for s in p.shifts}) or 1
+    weeks = len({w for s in p.shifts for w in s.weeks}) or 1
     caps = [q.max if q.max is not None else q.week * weeks if q.week is not None else None for q in p.people]
     top_cap = max([c for c in caps if c] or [1])
     caps = [top_cap if c is None else c for c in caps]
@@ -266,8 +303,10 @@ def build(mo: Model, p: NS) -> Built:
                 clash.append((j, k, "overlap", gap))
             elif gap < p.rest:
                 clash.append((j, k, "rest", gap))
+            else:
+                break  # sorted by start, so every later shift is further away still
     dates = sorted({day_of(s.start) for s in S})
-    weeks = sorted({_week(s.start) for s in S})
+    weeks = sorted({w for s in S for w in s.weeks})
     for i, q in enumerate(P):
         at = f"/people/{q.i}"
         for k, e, js in q.off:
@@ -295,7 +334,7 @@ def build(mo: Model, p: NS) -> Built:
                                        [put(raw, at + "/max_hours", raise_to(q.max, a))])), total))
         if q.week is not None:
             for w in weeks:
-                m.add(sum(x[i, j] * s.mins for j, s in enumerate(S) if _week(s.start) == w) <= q.week + mo.give(Rule(
+                m.add(sum(x[i, j] * s.weeks[w] for j, s in enumerate(S) if w in s.weeks) <= q.week + mo.give(Rule(
                     "max_hours", f"{q.id} works at most {_hrs(q.week)} in the week of {w}", 10000, 10,
                     lambda a, q=q, at=at: (
                         f"Let {q.id} work {nice(raise_to(q.week, a))}h a week instead of {_hrs(q.week)}",
@@ -325,8 +364,8 @@ def build(mo: Model, p: NS) -> Built:
                 if all(r in on for r in run):
                     m.add(sum(on[r] for r in run) <= p.row + mo.give(Rule(
                         "max_days_in_row", f"{q.id} works at most {p.row} days in a row (from {d})", 50000, 0,
-                        lambda a: (f"Allow {p.row + 1} days in a row",
-                                   [put(raw, "/rules/max_days_in_row", p.row + 1)])), 1))
+                        lambda a: (f"Allow {p.row + a} days in a row",
+                                   [put(raw, "/rules/max_days_in_row", p.row + a)]), tries=7), 1))
     for k, i, j in p.fixed:
         m.add(x[i, j] >= 1 - mo.give(Rule(
             "fixed", f"{P[i].id} is already promised {S[j].id}", 25000, 0,
@@ -364,13 +403,12 @@ def build(mo: Model, p: NS) -> Built:
             devs.append(d)
         goals["fair"] = (worst * len(P) + sum(devs), "min")
     if any(q.rate for q in P):
-        goals["cost"] = (sum(x[i, j] * round(q.rate * s.mins * 100 / 60) for i, q in enumerate(P)
-                             for j, s in enumerate(S)), "min")
+        f = scale([q.rate for q in P])
+        goals["cost"] = (sum(x[i, j] * up(q.rate, f) * s.mins for i, q in enumerate(P) for j, s in enumerate(S)), "min")
 
     def distance(prev):
-        was = {(p.who[n], p.by_id[s]) for s, names in prev["assignments"].items() if s in p.by_id
-               for n in names if n in p.who}
-        return sum((1 - v) if k in was else v for k, v in x.items()) if was else None
+        old = {p.by_id[s]: {p.who[n] for n in names if n in p.who} for s, names in prev["assignments"].items() if s in p.by_id}
+        return sum((1 - v) if i in old.get(j, ()) else v for (i, j), v in x.items()) if old else None
 
     return Built(x, goals, distance)
 
@@ -425,13 +463,13 @@ def check(p: NS, plan: dict) -> tuple[list[dict], dict]:
     for _, i, j in p.fixed:
         if p.people[i].id not in got.get(p.shifts[j].id, []):
             no("fixed", f"{p.people[i].id} was promised {p.shifts[j].id}")
-    hours, honoured, avoided, cost, tight_rest = {}, 0, 0, 0.0, []
+    hours, honoured, avoided, cost, tight_rest = {}, 0, 0, dec(0), []
     for q in p.people:
         mine = sorted(on[q.id], key=lambda s: s.start)
         index = {p.by_id[s.id] for s in mine}
         t = sum(s.mins for s in mine)
-        hours[q.id] = whole(t / 60)
-        cost += t / 60 * q.rate
+        hours[q.id] = whole(round(t / 60, 2))
+        cost += t * dec(q.rate) / 60
         honoured += len(index & set(q.likes))
         avoided += len(index & set(q.dislikes))
         for _, e, js in q.off:
@@ -452,7 +490,14 @@ def check(p: NS, plan: dict) -> tuple[list[dict], dict]:
         per_week: dict = {}
         per_day: dict = {}
         for s in mine:
-            per_week[_week(s.start)] = per_week.get(_week(s.start), 0) + s.mins
+            # Walk the shift hour by hour, so this does not repeat how build() splits weeks.
+            for a in range(s.start, s.end, 60):
+                w = _week(a)
+                b = min(a + 60, s.end)
+                turn = minutes_at(w + dt.timedelta(days=7), 0)
+                per_week[w] = per_week.get(w, 0) + min(b, turn) - a
+                if b > turn:
+                    per_week[_week(turn)] = per_week.get(_week(turn), 0) + b - turn
             per_day[day_of(s.start)] = per_day.get(day_of(s.start), 0) + 1
         if q.week is not None:
             for w, v in per_week.items():
@@ -475,7 +520,7 @@ def check(p: NS, plan: dict) -> tuple[list[dict], dict]:
     if any(q.dislikes for q in p.people):
         info["avoided_shifts_given"] = avoided
     if any(q.rate for q in p.people):
-        info["cost"] = round(cost, 2)
+        info["cost"] = round(float(cost), 2)
     notes = []
     if tight_rest and not bad:
         notes.append("min_rest_hours is not set and " + tight_rest[0]
@@ -490,6 +535,9 @@ def changes(p: NS, old: dict, new: dict) -> list[dict]:
         a, b = set(old["assignments"].get(s.id, [])), set(new["assignments"].get(s.id, []))
         if a != b:
             out.append({"shift": s.id, "off": sorted(a - b), "on": sorted(b - a)})
+    if any(s in p.by_id for s in old["assignments"]):
+        out += [{"shift": s, "off": sorted(names), "on": [], "note": "no longer in the problem"}
+                for s, names in old["assignments"].items() if s not in p.by_id and names]
     return out
 
 
@@ -502,7 +550,7 @@ def table(p: NS, plan: dict) -> list[str]:
 def headline(p: NS) -> list[str]:
     """Shortfalls that show up in plain arithmetic."""
     out = []
-    weeks = len({_week(s.start) for s in p.shifts}) or 1
+    weeks = len({w for s in p.shifts for w in s.weeks}) or 1
 
     def can(q, js):
         """Most minutes q could give to these shifts, ignoring clashes."""

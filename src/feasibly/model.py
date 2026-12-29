@@ -24,6 +24,8 @@ class Rule:
     fix: Callable[[int], tuple[str, list[dict]]] | None = None
     #: Slack is only meaningful in steps of this size.
     step: int = 1
+    #: The solver only learns that this has to bend, not how far, so try this many sizes.
+    tries: int = 1
 
 
 class Model:

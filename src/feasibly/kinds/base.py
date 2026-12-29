@@ -48,6 +48,12 @@ def ids(items: list[dict], path: str, errs: Problems) -> dict[str, int]:
     return seen
 
 
+def small_enough(n: int, most: int, path: str, what: str, errs: Problems) -> None:
+    """Refuse what would take minutes just to write down, instead of appearing to hang."""
+    if n > most:
+        errs.add(path, f"{what} is too big to solve in one go", "split it into smaller problems")
+
+
 def known(name: Any, options, path: str, what: str, errs: Problems) -> bool:
     if name in options:
         return True
@@ -62,3 +68,8 @@ def join(names) -> str:
 
 def plural(n: int, word: str, many: str | None = None) -> str:
     return f"{n} {word if n == 1 else many or word + 's'}"
+
+
+def unlimited(holders, dims) -> list[str]:
+    """A capacity that only some vehicles or groups give is easy to forget, so say it out loud."""
+    return [f"{h.id} has no limit for {d}, so any amount fits" for h in holders for d in sorted(dims) if d not in h.cap][:5]

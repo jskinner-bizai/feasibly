@@ -7,8 +7,9 @@ from feasibly.kinds import KINDS
 
 
 def roster(r: random.Random):
-    days = ["2027-01-04", "2027-01-05", "2027-01-06"]
-    slots = [("06:00", "14:00"), ("12:00", "20:00"), ("20:00", "23:00")]
+    # Either early in a week, or across Sunday midnight.
+    days = r.choice([["2027-01-04", "2027-01-05", "2027-01-06"], ["2027-01-09", "2027-01-10", "2027-01-11"]])
+    slots = [("06:00", "14:00"), ("12:00", "20:00"), ("20:00", "23:00"), ("22:00", "30:00")]
     picks = r.sample([(d, s) for d in days for s in slots], r.randint(2, 4))
     skills = ["a", "b"]
     people = [{"id": n, "skills": r.sample(skills, r.randint(0, 2))} for n in ("P", "Q", "R")[: r.randint(2, 3)]]
@@ -16,7 +17,7 @@ def roster(r: random.Random):
         if r.random() < 0.4:
             q["max_hours"] = r.choice([8, 11, 16])
         if r.random() < 0.2:
-            q["max_hours_per_week"] = r.choice([8, 16])
+            q["max_hours_per_week"] = r.choice([6, 8, 16])
         if r.random() < 0.2:
             q["min_hours"] = r.choice([3, 8])
         if r.random() < 0.4:
@@ -28,7 +29,8 @@ def roster(r: random.Random):
     owned = {k for q in people for k in q["skills"]}
     shifts = []
     for i, (d, (a, b)) in enumerate(picks):
-        s = {"id": f"s{i}", "start": f"{d}T{a}", "end": f"{d}T{b}", "need": r.choice([0, 1, 1, 1, 2])}
+        end = f"{d}T{b}" if b < "24" else f"{d[:-2]}{int(d[-2:]) + 1:02d}T06:00"
+        s = {"id": f"s{i}", "start": f"{d}T{a}", "end": end, "need": r.choice([0, 1, 1, 1, 2])}
         if r.random() < 0.2:
             s["max"] = s["need"] + 1
         if owned and s["need"] and r.random() < 0.4:
@@ -86,6 +88,8 @@ def route(r: random.Random):
             s["vehicle"] = r.choice(vehicles)["id"]
         if r.random() < 0.3:
             s["optional"], s["value"] = True, r.randint(1, 3)
+            if r.random() < 0.4:
+                s["window"] = r.choice([["06:00", "07:00"], ["13:00", "14:00"]])  # nobody works then
         stops.append(s)
     p = {"kind": "route", "depot": {"place": "L0"}, "vehicles": vehicles, "stops": stops, "travel": {"minutes": mins},
          "goal": ["travel"]}
@@ -151,19 +155,19 @@ def schedule(r: random.Random):
 
 
 def assign(r: random.Random):
-    groups = [{"id": f"g{i}", "capacity": r.choice([1, 2, 2.5, 3])} for i in range(r.randint(2, 3))]
+    groups = [{"id": f"g{i}", "capacity": r.choice([1, 2, 2.5, 3, 1.5001])} for i in range(r.randint(2, 3))]
     names = [f"i{k}" for k in range(r.randint(2, 4))]
     items = []
     for n in names:
         it = {"id": n, "tags": r.sample(["x", "y"], r.randint(0, 2))}
         if r.random() < 0.3:
-            it["size"] = r.choice([0.5, 1.5, 2])
+            it["size"] = r.choice([0.5, 1.5, 2, 0.50005, 0.750005])
         if r.random() < 0.25:
             it["not"] = [r.choice(groups)["id"]]
         if r.random() < 0.2:
             it["only"] = [r.choice(groups)["id"]]
         if r.random() < 0.5:
-            it["scores"] = {r.choice(groups)["id"]: r.choice([1, 2, -1, 0.5])}
+            it["scores"] = {r.choice(groups)["id"]: r.choice([1, 2, -1, 0.5, 1.0004])}
         if r.random() < 0.2:
             it["optional"] = True
         items.append(it)
@@ -190,7 +194,7 @@ def select(r: random.Random):
     names = [f"o{k}" for k in range(r.randint(3, 6))]
     opts = []
     for n in names:
-        o = {"id": n, "value": r.choice([1, 2, 3.5, 5]), "uses": {"usd": r.choice([1, 2.25, 4]), "hrs": r.randint(0, 3)}}
+        o = {"id": n, "value": r.choice([1, 1.0004, 2, 3.5, 5]), "uses": {"usd": r.choice([1, 2.25, 4, 1.0833, 1e-6]), "hrs": r.randint(0, 3)}}
         if r.random() < 0.4:
             o["group"] = r.choice(["a", "b"])
         if r.random() < 0.25:
@@ -200,7 +204,7 @@ def select(r: random.Random):
         if r.random() < 0.2:
             o["excludes"] = [r.choice([m for m in names if m != n])]
         opts.append(o)
-    p = {"kind": "select", "limits": {"usd": r.choice([3, 6.5, 9]), "hrs": r.randint(2, 6)}, "options": opts,
+    p = {"kind": "select", "limits": {"usd": r.choice([3, 3.0833, 6.5, 9]), "hrs": r.randint(2, 6)}, "options": opts,
          "goal": ["value"]}
     gs = sorted({o["group"] for o in opts if "group" in o})
     if gs and r.random() < 0.5:

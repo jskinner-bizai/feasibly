@@ -6,6 +6,7 @@ import datetime as dt
 import difflib
 import re
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any
 
 
@@ -21,6 +22,9 @@ class F:
     fields: dict[str, F] | None = None
     enum: tuple | None = None
     lo: float | None = None
+    hi: float | None = None
+    #: Amounts that get added up and compared. Kept exact, so only so many decimals are allowed.
+    exact: bool = False
     alts: list[F] | None = None
     size: int | None = None
 
@@ -72,6 +76,8 @@ def unknown(word: Any, options) -> str | None:
 _TIME = re.compile(r"^(\d{1,2}):(\d{2})$")
 _ISO = re.compile(r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(:00)?$")
 _EPOCH = dt.datetime(2000, 1, 3)  # a Monday
+#: The latest time that can be written as HH:MM. 24:00 and up mean the next days.
+LAST_CLOCK = 99 * 60 + 59
 
 
 def parse_time(v: Any) -> tuple[str, int] | None:
@@ -81,12 +87,14 @@ def parse_time(v: Any) -> tuple[str, int] | None:
     m = _TIME.match(v)
     if m:
         h, mi = int(m[1]), int(m[2])
-        return ("clock", h * 60 + mi) if h < 48 and mi < 60 else None
+        return ("clock", h * 60 + mi) if mi < 60 else None
     m = _ISO.match(v)
     if m:
         try:
             d = dt.datetime.fromisoformat(f"{m[1]}T{m[2]}:{m[3]}")
         except ValueError:
+            return None
+        if not 1970 <= d.year < 2200:
             return None
         return "date", int((d - _EPOCH).total_seconds() // 60)
     return None
@@ -113,14 +121,50 @@ def minutes_at(d: dt.date, clock: int) -> int:
     return (d - _EPOCH.date()).days * 1440 + clock
 
 
+#: Decimal places accepted in amounts such as sizes, budgets and scores.
+PLACES = 6
+#: Largest total, counted in the smallest unit used, that the solver handles exactly.
+_MOST = 10**12
+
+
+def dec(v: float) -> Decimal:
+    """The number as the caller wrote it: 0.1 is one tenth, not the nearest binary fraction."""
+    return Decimal(str(v)).normalize()
+
+
+def places(v: float) -> int:
+    return max(0, -dec(v).as_tuple().exponent)
+
+
+def scale(values) -> int:
+    """The power of ten that turns every value into a whole number."""
+    return 10 ** max((places(v) for v in values), default=0)
+
+
+def up(v: float, f: int) -> int:
+    return int(dec(v) * f)
+
+
+def total(values) -> float:
+    """An exact sum."""
+    return whole(float(sum((dec(v) for v in values), Decimal(0))))
+
+
+def fits(values, path: str, errs: Problems) -> None:
+    """Amounts that are added together have to stay exact inside the solver."""
+    values = list(values)
+    if sum(abs(up(v, scale(values))) for v in values) > _MOST:
+        errs.add(path, "these numbers are too large and too precise to add up exactly", "use bigger units or fewer decimals")
+
+
 def nice(n: float) -> str:
     """12.0 -> '12', 7.50 -> '7.5'."""
-    return f"{n:.2f}".rstrip("0").rstrip(".") if isinstance(n, float) else str(n)
+    return f"{n:.{PLACES}f}".rstrip("0").rstrip(".") if isinstance(n, float) else str(n)
 
 
 def whole(x: float):
     """48.0 -> 48, 7.5 -> 7.5."""
-    x = round(x, 3)
+    x = round(x, PLACES)
     return int(x) if x == int(x) else x
 
 
@@ -132,7 +176,7 @@ def _type_ok(v: Any, t: str) -> bool:
     if t == "int":
         return isinstance(v, int) and not isinstance(v, bool)
     if t == "num":
-        return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) < 1e12
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) != float("inf")
     if t == "time":
         return parse_time(v) is not None
     if t == "date":
@@ -155,19 +199,34 @@ def validate(v: Any, f: F, path: str, errs: Problems) -> Any:
                 return validate(v, a, path, errs)
         errs.add(path, "expected " + " or ".join(_WORDS[a.t] for a in f.alts))
         return v
+    if isinstance(v, str) and any("\ud800" <= ch <= "\udfff" for ch in v):
+        errs.add(path, "contains a broken Unicode character")
+        return ""
     if not _type_ok(v, f.t):
         got = "null" if v is None else type(v).__name__
         errs.add(path, f"expected {_WORDS[f.t]}, got {got}" + (f" {v!r}" if isinstance(v, (str, int, float)) else ""))
         return v
+    if f.t == "time":
+        style, at = parse_time(v)
+        return show_time(at, style)
     if f.enum and v not in f.enum:
         errs.add(path, f"{v!r} is not one of: {', '.join(map(str, f.enum))}", unknown(v, f.enum))
     if f.lo is not None and f.t in ("int", "num") and v < f.lo:
         errs.add(path, f"must be at least {f.lo}")
+    if f.t in ("int", "num"):
+        most = 10**9 if f.hi is None else f.hi
+        if abs(v) > most:
+            errs.add(path, f"is too large, the most is {most:,}")
+            return 0
+        if f.exact and places(v) > PLACES:
+            errs.add(path, f"has more than {PLACES} decimal places", f"round it, for example to {round(v, PLACES)}")
     if f.t == "list":
         if f.size and len(v) != f.size:
             errs.add(path, f"expected exactly {f.size} entries, got {len(v)}")
         return [validate(x, f.of, f"{path}/{i}", errs) if f.of else x for i, x in enumerate(v)]
     if f.t == "map":
+        for k in v:
+            validate(k, F("str"), path, errs)
         return {k: validate(x, f.of, f"{path}/{esc(k)}", errs) if f.of else x for k, x in v.items()}
     if f.t == "obj" and f.fields is not None:
         out = {}
@@ -192,7 +251,7 @@ def to_schema(f: F) -> dict:
         s = {"any": {}, "str": {"type": "string"}, "int": {"type": "integer"}, "num": {"type": "number"},
              "bool": {"type": "boolean"}, "obj": {"type": "object"}, "map": {"type": "object"},
              "list": {"type": "array"},
-             "time": {"type": "string", "pattern": r"^(\d{1,2}:\d{2}|\d{4}-\d{2}-\d{2}T\d{2}:\d{2})$"},
+             "time": {"type": "string", "pattern": r"^(\d{1,2}:[0-5]\d|\d{4}-\d{2}-\d{2}[T ]([01]\d|2[0-3]):[0-5]\d(:00)?)$"},
              "date": {"type": "string", "format": "date"}}[f.t].copy()
     if f.doc:
         s["description"] = f.doc
@@ -200,6 +259,8 @@ def to_schema(f: F) -> dict:
         s["enum"] = list(f.enum)
     if f.lo is not None:
         s["minimum"] = f.lo
+    if f.hi is not None:
+        s["maximum"] = f.hi
     if f.t == "list" and f.of:
         s["items"] = to_schema(f.of)
         if f.size:

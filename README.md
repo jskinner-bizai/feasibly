@@ -2,7 +2,7 @@
 
 **Rosters, routes, schedules and other plans that hold up.** A solver your agent can call. It finds the best plan that follows every rule, and when no plan fits, it says why and offers fixes it has already tested.
 
-![A week's cafe roster drawn by feasibly](docs/roster.png)
+![A week's cafe roster drawn by feasibly](https://raw.githubusercontent.com/jskinner-bizai/feasibly/main/docs/roster.png)
 
 - **Written for agents.** Plain JSON in, plain JSON out. No modelling language, no API key, no network, no prompts to hang on.
 - **Dead ends come with a way out.** You get the rules that collide and up to three small changes. Each one was applied and solved before you see it.
@@ -11,29 +11,15 @@
 
 ## Try it
 
+A cafe needs a key holder on every shift, two shifts a day. Two of its three key holders want Sunday off:
+
 ```sh
-uv tool install "feasibly[mcp] @ git+https://github.com/jskinner-bizai/feasibly"
-feasibly example roster > problem.json
-feasibly solve problem.json
+uv tool install "feasibly[mcp]"        # or: pip install "feasibly[mcp]"
+feasibly example impossible > problem.json
+feasibly solve problem.json -o result.json
 ```
 
-No [uv](https://docs.astral.sh/uv/)? `pip install "feasibly[mcp] @ git+https://github.com/jskinner-bizai/feasibly"` works too. It is not on PyPI yet, so install from here.
-
-Or give it to your agent:
-
-```sh
-npx skills add jskinner-bizai/feasibly      # as a skill
-claude mcp add feasibly -- feasibly mcp     # as an MCP server
 ```
-
-Any MCP client works: the command is `feasibly mcp`. Three tools: `planning_guide`, `solve_plan`, `check_plan`.
-
-## What a dead end looks like
-
-Three key holders, two shifts a day, and two of them want Sunday off:
-
-```sh
-$ feasibly solve problem.json
 {"status": "infeasible",
  "kind": "roster",
  "why": [["Sunday 2027-01-10 needs 2 people and only 1 is free"], ...],
@@ -44,7 +30,24 @@ $ feasibly solve problem.json
  "seconds": 0.1}
 ```
 
-`feasibly apply problem.json result.json --fix 1` makes the change. The patches are ordinary [JSON Patch](https://www.rfc-editor.org/rfc/rfc6902). Use `may_bend` to say which rules a fix may touch, for example when hours are a legal limit.
+Take the first fix, solve again, and draw the week:
+
+```sh
+feasibly apply problem.json result.json --fix 1 > fixed.json
+feasibly solve fixed.json -o result.json
+feasibly view fixed.json result.json -o plan.html
+```
+
+The patches are ordinary [JSON Patch](https://www.rfc-editor.org/rfc/rfc6902). Use `may_bend` to say which rules a fix may touch, for example when hours are a legal limit.
+
+## Give it to your agent
+
+```sh
+npx skills add jskinner-bizai/feasibly      # as a skill
+claude mcp add feasibly -- feasibly mcp     # as an MCP server
+```
+
+Any MCP client works: the command is `feasibly mcp`. Three tools: `planning_guide`, `solve_plan`, `check_plan`. `feasibly mcp --http 127.0.0.1:8000` serves the same over HTTP. It answers only requests sent to localhost unless you add `--allow-host`, and it has no login, so put a proxy with one in front before sharing it.
 
 ## What it plans
 
@@ -58,7 +61,7 @@ $ feasibly solve problem.json
 
 `feasibly guide <kind>` prints every field with an example.
 
-<img src="docs/route.png" width="560" alt="Delivery routes for 16 stops around Detroit">
+<img src="https://raw.githubusercontent.com/jskinner-bizai/feasibly/main/docs/route.png" width="560" alt="Delivery routes for 16 stops around Detroit">
 
 `feasibly view problem.json result.json -o plan.html` draws any plan as a single HTML page.
 
@@ -79,21 +82,24 @@ Every answer was right. So reach for feasibly when:
 - the same kind of plan gets made **every week**, and you want one tested tool instead of fresh code each time
 - someone will ask **"are you sure?"** and you want proof it is the best plan, a checker, or a list of exactly what changed
 
-The jobs, every answer and the grader are in [`bench/agents`](bench/agents). Harder jobs that break any column are very welcome.
+The jobs, every answer and the grader are in [`bench/agents`](https://github.com/jskinner-bizai/feasibly/tree/main/bench/agents). Harder jobs that break any column are very welcome.
 
 ## How we know it is right
 
 - **Brute force.** For thousands of small random problems, the tests list every possible plan and confirm the solver agrees on whether one exists and what the best score is.
 - **Two implementations.** The solver and the checker are written separately, and each tests the other. They share only the code that reads your input, which has its own hand-written tests.
+- **Regressions.** Every bug found in review before the first release has a test, in [`tests/test_regressions.py`](https://github.com/jskinner-bizai/feasibly/blob/main/tests/test_regressions.py).
 - **Fuzzing.** Randomly corrupted input must give a clear error or a correct answer, never a crash.
 - **Every fix is re-solved** in the tests, as it is at run time.
 
 ## Limits
 
 - Times are local, with no time zones or daylight saving.
+- Amounts are exact, up to 6 decimal places. Anything finer is refused rather than rounded.
+- Hours per week split at midnight on Sunday. Days in a row and shifts per day go by the day a shift starts.
 - Route times are straight-line estimates unless you pass `travel.minutes` from a maps service. Results say so.
 - A roster knows nothing about the days before it starts, so check rest and days in a row across the seam.
-- Rough sizes on two CPU cores in 10 seconds: 50 people for 4 weeks and 80 stops with 6 vans give valid plans, not proven best. Up to about 10 stops, routes are proven best. `python bench/sizes.py` measures your machine.
+- Rough sizes on two CPU cores in 10 seconds: 50 people for 4 weeks and 80 stops with 6 vans give valid plans, not proven best. Up to about 10 stops, routes are proven best. Much larger problems are refused with a hint to split them. `python bench/sizes.py` measures your machine.
 - It follows the rules you give it. It does not know labour law.
 
 ## Also worth a look
@@ -102,4 +108,4 @@ The jobs, every answer and the grader are in [`bench/agents`](bench/agents). Har
 
 ## Contributing
 
-New kinds, clearer messages and problems it gets wrong are all welcome. Start with [AGENTS.md](AGENTS.md), which is for people too. Apache-2.0.
+New kinds, clearer messages and problems it gets wrong are all welcome. Start with [AGENTS.md](https://github.com/jskinner-bizai/feasibly/blob/main/AGENTS.md), which is for people too. Apache-2.0.

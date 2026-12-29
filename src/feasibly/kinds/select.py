@@ -6,9 +6,8 @@ from types import SimpleNamespace as NS
 
 from ..model import Model, Rule
 from ..patch import drop, put
-from ..spec import F, Problems, esc, nice, unknown, whole
-from .base import Built, ids, known, top
-from .route import _scale
+from ..spec import F, Problems, dec, esc, fits, nice, scale, total, unknown, up, whole
+from .base import Built, ids, known, small_enough, top
 
 NAME = "select"
 BLURB = "Pick the best set of options under budgets: spend plans, portfolios, backlogs, offers."
@@ -19,11 +18,11 @@ GOALS = ("value", "fewest", "spend")
 _range = {"min": F("int", lo=0), "max": F("int", lo=0)}
 
 FIELDS = top({
-    "limits": F("map", "budgets, e.g. {usd: 10000, hours: 40}", default=dict, of=F("num", lo=0)),
+    "limits": F("map", "budgets, e.g. {usd: 10000, hours: 40}", default=dict, of=F("num", lo=0, exact=True)),
     "options": F("list", req=True, of=F("obj", fields={
         "id": F("str", req=True),
-        "value": F("num", "how much it is worth", default=0),
-        "uses": F("map", "how much of each limit it takes", default=dict, of=F("num", lo=0)),
+        "value": F("num", "how much it is worth", default=0, exact=True),
+        "uses": F("map", "how much of each limit it takes", default=dict, of=F("num", lo=0, exact=True)),
         "group": F("str", "a label that `groups` can limit"),
         "must": F("bool", "always picked", default=False),
         "requires": F("list", "only with all of these", of=F("str"), default=list),
@@ -68,6 +67,10 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
     for path, r in [("/pick", c["pick"])] + [(f"/groups/{esc(g)}", r) for g, r in c["groups"].items()]:
         if r and r["min"] is not None and r["max"] is not None and r["max"] < r["min"]:
             errs.add(path, "max is below min")
+    for d, cap in c["limits"].items():
+        fits([cap] + [o.uses.get(d, 0) for o in opts], f"/limits/{esc(d)}", errs)
+    fits([o.value for o in opts], "/options", errs)
+    small_enough(len(opts), 20_000, "/options", f"{len(opts)} options", errs)
     return NS(raw=raw, opts=opts, oid=oid, limits=c["limits"], pick=c["pick"] or {"min": None, "max": None},
               groups=c["groups"], goal=c["goal"], bend=c["may_bend"])
 
@@ -78,14 +81,15 @@ def build(mo: Model, p: NS) -> Built:
     spend = []
     for d, cap in p.limits.items():
         z = [o.uses.get(d, 0) for o in opts]
-        f = _scale(z + [cap])
-        total = sum(v * round(k * f) for v, k in zip(x, z))
-        if sum(z):
-            spend.append((total, max(1, round(sum(z) * f))))
-        m.add(total <= round(cap * f) + mo.give(Rule(
+        f = scale(z + [cap])
+        most = sum(up(k, f) for k in z)
+        taken = sum(v * up(k, f) for v, k in zip(x, z))
+        if most:
+            spend.append((taken, most))
+        m.add(taken <= up(cap, f) + mo.give(Rule(
             "limit", f"{d} is limited to {nice(cap)}", 12000, 0,
             lambda a, d=d, cap=cap, f=f: (f"Raise {d} to {nice(whole(cap + a / f))} from {nice(cap)}",
-                                          [put(raw, f"/limits/{esc(d)}", whole(cap + a / f))])), round(sum(z) * f)))
+                                          [put(raw, f"/limits/{esc(d)}", whole(cap + a / f))])), most))
 
     def between(expr, r, rule, name, path, n):
         if r["min"]:
@@ -112,17 +116,17 @@ def build(mo: Model, p: NS) -> Built:
             m.add(x[i] + x[j] <= 1 + mo.give(Rule("excludes", f"{o.id} cannot be combined with {opts[j].id}", 22000, 0,
                                                   lambda _, o=o, j=j, k=k, at=at: (
                 f"Allow {o.id} together with {opts[j].id}", [drop(f"{at}/excludes/{k}")])), 1))
-    f = _scale([o.value for o in opts])
+    f = scale([o.value for o in opts])
     goals = {"fewest": (sum(x), "min")}
     if any(o.value for o in opts):
-        goals["value"] = (sum(v * round(o.value * f) for v, o in zip(x, opts)), "max")
+        goals["value"] = (sum(v * up(o.value, f) for v, o in zip(x, opts)), "max")
     if spend:
         # Budgets have different units, so compare each as a share of everything on offer.
-        goals["spend"] = (sum(e * max(1, round(10**6 / s)) for e, s in spend), "min")
+        goals["spend"] = (sum(e * max(1, 10**12 // s) for e, s in spend) if len(spend) > 1 else spend[0][0], "min")
 
     def distance(prev):
         was = {p.oid[n] for n in prev["picked"] if n in p.oid}
-        return sum((1 - v) if i in was else v for i, v in enumerate(x)) if prev["picked"] else None
+        return sum((1 - v) if i in was else v for i, v in enumerate(x))
 
     return Built(x, goals, distance)
 
@@ -149,10 +153,10 @@ def check(p: NS, plan: dict) -> tuple[list[dict], dict]:
         else:
             got.append(n)
     mine = [p.opts[p.oid[n]] for n in got]
-    used = {d: round(sum(o.uses.get(d, 0) for o in mine), 6) for d in p.limits}
+    used = {d: total(o.uses.get(d, 0) for o in mine) for d in p.limits}
     for d, z in used.items():
-        if z > p.limits[d] + 1e-6:
-            no("limit", f"uses {nice(whole(z))} {d}, over {nice(p.limits[d])}")
+        if dec(z) > dec(p.limits[d]):
+            no("limit", f"uses {nice(z)} {d}, over {nice(p.limits[d])}")
 
     def span(n, r, rule, name):
         if r["min"] and n < r["min"]:
@@ -173,7 +177,7 @@ def check(p: NS, plan: dict) -> tuple[list[dict], dict]:
         for _, j in o.excludes:
             if p.opts[j].id in got:
                 no("excludes", f"{o.id} cannot be combined with {p.opts[j].id}")
-    return bad, {"info": {"value": whole(sum(o.value for o in mine)), "used": {d: whole(z) for d, z in used.items()},
+    return bad, {"info": {"value": total(o.value for o in mine), "used": used,
                           "left": {d: whole(p.limits[d] - z) for d, z in used.items()}}, "notes": []}
 
 

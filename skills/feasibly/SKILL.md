@@ -9,7 +9,7 @@ Working out rosters, routes, schedules or assignments by reasoning is slow and l
 the best plan in seconds, checks every rule, and says what to change when nothing fits.
 
 Everything is JSON in, JSON out, offline, no key. If `feasibly --version` fails, install it with
-`uv tool install "feasibly @ git+https://github.com/jskinner-bizai/feasibly"` (it is not on PyPI yet).
+`uv tool install feasibly` or `pip install feasibly` (Python 3.10 to 3.14).
 
 ## Steps
 
@@ -21,19 +21,21 @@ Everything is JSON in, JSON out, offline, no key. If `feasibly --version` fails,
    - `infeasible` (exit 3): nothing fits. `why` lists the rules that collide, `fixes` lists changes that were
      tested and work. These are the person's decisions, so show them the options and ask. Then
      `feasibly apply problem.json result.json --fix N` prints the changed problem; save it and solve again.
-   - `bad_input` (exit 2): fix the listed paths.
+   - `unknown` (exit 4): ran out of time without an answer. This does not mean impossible. Raise `--time` or split the problem.
+   - `bad_input` (exit 2): fix the listed paths. There is no plan, so do not reuse one from an earlier run.
 5. Read `notes`. They flag guesses, such as estimated travel times.
 
 ## When something changes
 
 Sick call, late order, room gone: edit the problem and pass the old plan.
 `feasibly solve problem.json --keep result.json` changes as little as possible and lists what moved in `changes`.
+Routes keep each stop on its vehicle first, then stay close to the old times.
 Do not solve from scratch, or everyone's week gets reshuffled.
 
 ## Checking someone else's plan
 
 `feasibly check problem.json plan.json` tests any plan, including one a person wrote or you edited by hand.
-Exit 0 means every rule holds. Always run it after a manual edit.
+Exit 0 means every rule holds, exit 5 means some are broken and lists them. Always run it after a manual edit.
 
 ## Good habits
 

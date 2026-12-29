@@ -1,0 +1,310 @@
+"""Bugs found in review before the first release. Each of these once gave a wrong answer or a crash."""
+
+import json
+import math
+
+import pytest
+
+from feasibly import InputError, apply_patch, check, solve
+from feasibly.patch import PatchError
+from feasibly.view import page
+
+SPOT = {"lat": 0, "lng": 0}
+VAN = {"id": "v", "start": "09:00", "end": "17:00"}
+STOP = {"id": "s", **SPOT, "minutes": 30}
+
+
+def route(stop=None, van=None, **over):
+    return {"kind": "route", "depot": SPOT, "vehicles": [{**VAN, **(van or {})}], "stops": [{**STOP, **(stop or {})}], **over}
+
+
+def schedule(*tasks, **over):
+    return {"kind": "schedule", "start": "09:00", "tasks": [{"id": "abcdef"[i], "minutes": 60, **t} for i, t in enumerate(tasks)], **over}
+
+
+def roster(shifts, people, **over):
+    return {"kind": "roster", "shifts": shifts, "people": people, **over}
+
+
+def select(limits, *options, **over):
+    return {"kind": "select", "limits": limits, "options": [{"id": "abcdef"[i], **o} for i, o in enumerate(options)], **over}
+
+
+def works(problem):
+    """Every suggested fix has to solve again, exactly as the caller would run it."""
+    r = solve(problem)
+    assert r["status"] == "infeasible" and r["why"] and all(r["why"]) and r["fixes"], r
+    for f in r["fixes"]:
+        assert solve(apply_patch(problem, f["patch"]))["status"] == "optimal", f
+    return r
+
+
+def refused(problem, words):
+    with pytest.raises(InputError, match=words):
+        solve(problem)
+
+
+# Routes
+
+def test_a_skipped_stop_does_not_have_to_meet_its_window():
+    r = solve(route({"optional": True, "window": ["07:00", "08:00"]}))
+    assert (r["status"], r["plan"]["skipped"]) == ("optimal", ["s"])
+
+
+@pytest.mark.parametrize("n", [1, 12])
+def test_windows_after_hours_with_and_without_a_starting_plan(n):
+    p = route(stops=[{**STOP, "id": str(i), "minutes": 5} for i in range(n)] + [{**STOP, "optional": True, "window": ["20:00", "21:00"]}])
+    r = solve(p, time_limit=3)
+    assert r["plan"]["skipped"] == ["s"]
+
+
+def test_an_old_plan_never_makes_a_route_impossible():
+    p = route(van={"start": "2027-01-11T09:00", "end": "2027-01-11T17:00"})
+    r = solve(p, keep={"routes": {"v": [{"stop": "s", "start": "2027-01-04T09:00"}]}})
+    assert r["status"] == "optimal" and r["changes"][0]["was"] == "v at 2027-01-04T09:00"
+
+
+def test_a_van_can_be_told_to_start_earlier():
+    r = works(route({"window": ["08:30", "08:30"]}, may_bend=["shift"]))
+    assert r["fixes"][0]["do"] == ["Start v at 08:30 instead of 09:00"]
+
+
+@pytest.mark.parametrize("row,skipped", [
+    ({"arrive": "12:00"}, []), ({"leave": "08:00"}, []), ({"arrive": "08:59"}, []), ({}, ["s"]), ({}, ["ghost"]),
+])
+def test_contradictory_routes_are_not_valid(row, skipped):
+    plan = {"routes": {"v": [{"stop": "s", "start": "09:00", **row}]}, "skipped": skipped}
+    assert not check(route(), plan)["valid"]
+    assert "Every rule holds" not in page(route(), plan)
+
+
+def test_a_route_plan_may_leave_out_the_extras():
+    assert check(route(), {"routes": {"v": [{"stop": "s", "start": "09:00"}]}})["valid"]
+    assert not check(route({"optional": True}), {"routes": {"v": []}, "skipped": []})["valid"]
+
+
+def test_units_have_to_match():
+    refused(route({"size": {"kgs": 5}}, {"capacity": {"kg": 10}}), "no vehicle has a capacity called 'kgs'")
+    refused(route({"size": {"kg": 5}}, {"capacity": 10}), "no vehicle has a capacity called 'kg'")
+    refused(route({"size": 5}, {"capacity": {"kg": 10, "boxes": 2}}), "size must name them")
+    # One named limit and a bare number can only mean one thing.
+    assert solve(route({"size": 100}, {"capacity": {"kg": 1}}))["status"] == "infeasible"
+    p = {"kind": "assign", "groups": [{"id": "g", "capacity": {"kg": 1}}], "items": [{"id": "i", "size": {"kgs": 100}}]}
+    refused(p, "no group has a capacity called 'kgs'")
+
+
+def test_a_missing_limit_is_pointed_out():
+    p = route({"size": {"kg": 5}}, {"capacity": {"kg": 9}})
+    p["vehicles"].append({**VAN, "id": "w", "capacity": {"boxes": 3}})
+    assert "w has no limit for kg, so any amount fits" in solve(p)["notes"]
+
+
+def test_empty_route_can_be_drawn():
+    p = {"kind": "route", "depot": SPOT, "vehicles": [], "stops": []}
+    assert "<svg" not in page(p, solve(p))
+
+
+def test_times_are_shown_the_same_way_however_they_are_written():
+    p = route(van={"start": "2027-04-05 09:00", "end": "2027-04-05T17:00:00"})
+    plan = {"routes": {"v": [{"stop": "s", "start": "2027-04-05T10:30:00"}]}}
+    assert "10:30 " in page(p, plan)
+    assert solve(p, keep=plan)["changes"] == []
+
+
+# Rosters
+
+def test_shift_length_is_never_negative():
+    refused(roster([{"id": "a", "start": "26:00", "end": "01:00", "dates": ["2027-01-11"]}], [{"id": "E"}]), "before 24:00")
+
+
+SUN_NIGHT = {"id": "a", "start": "2027-01-10T22:00", "end": "2027-01-11T06:00"}
+
+
+def test_a_week_ends_on_sunday_at_midnight():
+    monday = {"id": "b", "start": "2027-01-11T10:00", "end": "2027-01-11T18:00"}
+    assert solve(roster([SUN_NIGHT, monday], [{"id": "E", "max_hours_per_week": 8}]))["status"] == "infeasible"
+    assert solve(roster([SUN_NIGHT, monday], [{"id": "E", "max_hours_per_week": 14}]))["status"] == "optimal"
+    # Two hours fall in the first week and six in the second.
+    assert solve(roster([SUN_NIGHT], [{"id": "E", "max_hours_per_week": 6}]))["status"] == "optimal"
+    assert solve(roster([SUN_NIGHT], [{"id": "E", "max_hours_per_week": 5}]))["status"] == "infeasible"
+
+
+def test_a_day_off_in_the_middle_of_a_long_shift_counts():
+    long = {**SUN_NIGHT, "end": "2027-01-12T01:00"}
+    for day in ("sun", "2027-01-11", "monday", "tue"):
+        assert solve(roster([long], [{"id": "E", "unavailable": [day]}]))["status"] == "infeasible", day
+    assert solve(roster([long], [{"id": "E", "unavailable": ["wed"]}]))["status"] == "optimal"
+    refused(roster([long], [{"id": "E", "unavailable": ["sunset"]}]), "cannot match 'sunset'")
+
+
+def test_limits_are_not_rounded_in_anyones_favour():
+    four = {"id": "a", "start": "2027-01-11T09:00", "end": "2027-01-11T13:00"}
+    assert solve(roster([four], [{"id": "E", "max_hours": 3.999}]))["status"] == "infeasible"
+    assert solve(roster([four], [{"id": "E", "min_hours": 4.001}]))["status"] == "infeasible"
+    assert solve(roster([four], [{"id": "E", "max_hours": 4, "min_hours": 4}]))["status"] == "optimal"
+
+
+def test_overrides_are_applied_or_refused():
+    rep = {"id": "a", "start": "09:00", "end": "17:00", "dates": ["2027-01-11"]}
+    two = {"overrides": {"2027-01-11": {"need": 2}}}
+    assert solve(roster([{**rep, **two}], [{"id": "E"}]))["status"] == "infeasible"
+    refused(roster([{"id": "a", "start": "2027-01-11T09:00", "end": "2027-01-11T17:00", **two}], [{"id": "E"}]), "only works with `dates`")
+    refused(roster([{**rep, "overrides": {"2027-01-12": {"need": 2}}}], [{"id": "E"}]), "does not run on 2027-01-12")
+    # An empty skill list on one date means no skills are needed that day.
+    none = {"skills": {"keys": 1}, "overrides": {"2027-01-11": {"skills": {}}}}
+    p = roster([{**rep, **none}], [{"id": "E"}, {"id": "F", "skills": ["keys"], "unavailable": ["mon"]}])
+    assert solve(p)["status"] == "optimal"
+
+
+def test_the_same_date_twice_is_an_error():
+    rep = {"id": "a", "start": "09:00", "end": "17:00", "dates": ["2027-01-11", "2027-01-11"]}
+    refused(roster([rep], [{"id": "E"}, {"id": "F"}]), "lists 2027-01-11 twice")
+
+
+def test_fixes_go_far_enough_and_combine():
+    rep = {"id": "am", "start": "09:00", "end": "17:00", "dates": "2027-01-11/2027-01-13"}
+    r = works(roster([rep], [{"id": "E"}], rules={"max_days_in_row": 1}, may_bend=["max_days_in_row"]))
+    assert r["fixes"][0]["do"] == ["Allow 3 days in a row"]
+    both = roster([{**rep, "dates": ["2027-01-11"], "skills": {"till": 1, "keys": 1}}],
+                  [{"id": "E", "skills": ["till", "keys"], "unavailable": ["mon"]}, {"id": "F"}], may_bend=["skill"])
+    works(both)
+
+
+def test_fixes_only_describe_what_the_patch_does():
+    rep = {"id": "am", "start": "09:00", "end": "17:00", "dates": ["2027-01-04", "2027-01-11"]}
+    odd = {"id": "pm", "start": "18:00", "end": "20:00", "dates": ["2027-01-11"]}
+    r = works(roster([rep, odd], [{"id": "E", "max_hours_per_week": 6}], may_bend=["max_hours"]))
+    assert r["fixes"][0]["do"] == ["Let E work 10h a week instead of 6h"]
+
+
+# Schedules
+
+def test_required_resources_cost_money():
+    p = schedule({"uses": {"room": 2}}, resources=[{"id": "room", "rate": 30, "capacity": 2}], goal=["cost"])
+    assert solve(p)["info"]["cost"] == 60
+
+
+def test_cost_is_compared_exactly():
+    rates = [{"id": "x", "rate": 20.08, "capacity": 4}, {"id": "y", "rate": 20, "capacity": 1}]
+    p = schedule(*[{"minutes": 1, "one_of": ["x", "y"]}] * 4, resources=rates, goal=["cost", "finish"])
+    r = solve(p)
+    assert all(t["on"] == ["y"] for t in r["plan"]["tasks"].values()), r
+
+
+def test_the_same_choice_twice_is_one_choice():
+    assert solve(schedule({"one_of": ["room", "room"]}, resources=[{"id": "room"}]))["status"] == "optimal"
+
+
+def test_a_task_fixed_before_the_start():
+    r = works(schedule({"at": "06:00"}))
+    assert {"Let a start at a time other than 06:00", "Start at 06:00 instead of 09:00"} == {f["do"][0] for f in r["fixes"]}
+
+
+def test_midnight_on_the_internal_day_zero():
+    p = schedule({"at": "2000-01-03T00:00"}, start="2000-01-02T00:00")
+    assert solve(p)["plan"]["tasks"]["a"]["start"] == "2000-01-03T00:00"
+
+
+def test_long_plans_with_clock_times():
+    assert solve(schedule({"minutes": 2400}))["plan"]["tasks"]["a"]["end"] == "49:00"
+    r = solve(schedule({"minutes": 6000}))
+    assert r["status"] == "infeasible" and "use full dates" in str(r["why"])
+
+
+def test_long_chains_and_circles():
+    n = 1100
+    chain = [{"id": str(i), "minutes": 1, "after": [str(i + 1)] if i + 1 < n else []} for i in range(n)]
+    assert solve({"kind": "schedule", "start": "2027-01-04T09:00", "tasks": chain}, time_limit=20)["status"] in ("optimal", "feasible")
+    chain[-1]["after"] = ["0"]
+    refused({"kind": "schedule", "start": "09:00", "tasks": chain}, "in a circle")
+
+
+def test_fewest_changes_counts_tasks_before_minutes():
+    p = schedule({}, {}, start="2027-01-04T09:00", resources=[{"id": "r", "blocked": [["2027-01-04T09:00", "2027-01-12T09:00"]]}])
+    p["tasks"][0]["uses"] = ["r"]
+    old = {"tasks": {"a": {"start": "2027-01-04T09:00", "on": ["r"]}, "b": {"start": "2027-01-04T10:00"}}}
+    assert [c["task"] for c in solve(p, keep=old)["changes"]] == ["a"]
+
+
+# Amounts
+
+def test_decimals_add_up_exactly():
+    two = [{"must": True, "uses": {"x": 0.0006}}] * 2
+    assert solve(select({"x": 0.0012}, *two))["status"] == "optimal"
+    assert solve(select({"x": 0.001199}, *two))["status"] == "infeasible"
+    assert solve(select({"x": 0.3}, {"must": True, "uses": {"x": 0.1}}, {"must": True, "uses": {"x": 0.2}}))["status"] == "optimal"
+    assert solve(select({"x": 0}, {"must": True, "uses": {"x": 0.000001}}))["status"] == "infeasible"
+    assert solve(route({"size": 1.0004}, {"capacity": 1.0003}))["status"] == "infeasible"
+    assert solve(route({"size": 1.0004}, {"capacity": 1.0004}))["status"] == "optimal"
+
+
+def test_small_differences_in_value_count():
+    p = select({"x": 1}, {"value": 1.0004, "uses": {"x": 1}}, {"value": 1, "uses": {"x": 0}}, pick={"max": 1})
+    assert solve(p)["plan"]["picked"] == ["a"]
+    big = [{"value": 95000, "must": True}] * 4 + [{"value": 1.001, "uses": {"x": 1}}, {"value": 1.0, "uses": {"x": 0}}]
+    r = solve(select({"x": 1}, *big, pick={"max": 5}))
+    assert "e" in r["plan"]["picked"]
+
+
+def test_fixes_show_the_real_number():
+    r = works(select({"x": 1}, {"must": True, "uses": {"x": 1.001}}))
+    assert ["Raise x to 1.001 from 1"] in [f["do"] for f in r["fixes"]]
+
+
+def test_fixes_survive_the_callers_own_goals():
+    p = select({"h": 1, "usd": 1}, {"must": True, "uses": {"h": 2}}, {"value": 5, "uses": {"usd": 1.0004}}, may_bend=["limit"])
+    works(p)
+
+
+def test_numbers_that_cannot_be_exact_are_refused():
+    refused(select({"x": 1}, {"uses": {"x": 0.1234567}}), "more than 6 decimal places")
+    refused(select({"x": 900000000}, {"uses": {"x": 0.000001}}), "too large and too precise")
+    refused(schedule({"minutes": 10**25}), "too large")
+    refused(select({"x": math.nan}, {}), "expected a number")
+
+
+# Keeping an old plan
+
+def test_an_empty_old_plan_is_still_a_plan():
+    rep = {"id": "a", "start": "2027-01-11T09:00", "end": "2027-01-11T17:00", "need": 0, "max": 1}
+    p = roster([rep], [{"id": "E", "prefers": ["a"]}])
+    assert solve(p, keep={"assignments": {"a": []}})["changes"] == []
+    assert solve(select({}, {"value": 1}), keep={"picked": []})["changes"] == []
+    p = {"kind": "assign", "groups": [{"id": "g"}], "items": [{"id": "i", "optional": True, "scores": {"g": 5}}]}
+    assert solve(p, keep={"assignments": {}, "left_out": ["i"]})["changes"] == []
+    assert solve(route({"optional": True}), keep={"routes": {}, "skipped": ["s"]})["changes"] == []
+
+
+def test_dropped_work_is_listed():
+    p = roster([SUN_NIGHT], [{"id": "E"}])
+    r = solve(p, keep={"assignments": {"a": ["E"], "gone": ["E"]}})
+    assert r["changes"] == [{"shift": "gone", "off": ["E"], "on": [], "note": "no longer in the problem"}]
+
+
+def test_left_out_has_to_match():
+    p = {"kind": "assign", "groups": [{"id": "g"}], "items": [{"id": "i"}]}
+    assert check(p, {"assignments": {"i": "g"}})["valid"]
+    assert not check(p, {"assignments": {"i": "g"}, "left_out": ["i"]})["valid"]
+    assert not check(p, {"assignments": {"i": "g"}, "left_out": ["ghost"]})["valid"]
+
+
+# Limits on work, and bad input
+
+def test_huge_problems_are_refused_quickly():
+    refused(route(stops=[{**STOP, "id": str(i)} for i in range(700)]), "too big to solve in one go")
+    with pytest.raises(ValueError):
+        solve(route(), time_limit=math.nan)
+
+
+def test_patches_only_do_what_they_say():
+    doc = {"kind": "x", "list": [1]}
+    for bad in ([{"op": "test", "path": "/kind", "value": "y"}], [{"op": "remove", "path": "/list/9"}], [{"op": "remove", "path": "/list/-1"}],
+                [{"op": "replace", "path": "/nope", "value": 1}], [{"op": "add", "path": "/a/b/c", "value": 1}], [{"op": "add", "path": "/a"}],
+                [{"op": "add", "path": "list", "value": 1}], None, [None]):
+        with pytest.raises(PatchError):
+            apply_patch(doc, bad)
+    assert doc == {"kind": "x", "list": [1]}
+
+
+def test_broken_text_is_reported():
+    refused(json.loads('{"kind": "select", "options": [{"id": "\\ud800", "value": 1}]}'), "broken Unicode")

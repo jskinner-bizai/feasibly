@@ -10,13 +10,23 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        python: ["3.10", "3.13"]
+        python: ["3.10", "3.14"]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with: { python-version: "${{ matrix.python }}" }
       - run: uv venv --clear --python ${{ matrix.python }}
       - run: uv pip install -e ".[mcp,dev]"
       - run: uv run --no-sync ruff check src tests bench
+      - run: uv run --no-sync pytest -q
+  oldest:
+    # The lowest versions pyproject.toml allows.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: { python-version: "3.12" }
+      - run: uv venv --clear --python 3.12
+      - run: uv pip install -e ".[dev]" "ortools==9.13.*"
       - run: uv run --no-sync pytest -q

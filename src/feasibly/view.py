@@ -85,8 +85,10 @@ def _labels(names, homes, legs, width: float):
 def _route(p, plan) -> str:
     out = []
     rows = [(p.vid[v], r) for v, r in plan["routes"].items() if v in p.vid]
+    days = {x["start"][:10] for _, r in rows for x in r} if p.style == "date" else set()
+    when = lambda x: x["start"][5:].replace("T", " ") if len(days) > 1 else x["start"][-5:]  # noqa: E731
     coords = p.estimated is not None
-    if coords:
+    if coords and (p.S or p.V):
         pts = [s.at for s in p.S] + [v.home for v in p.V]
         la, lo = [q["lat"] for q in pts], [q["lng"] for q in pts]
         kx = math.cos(math.radians(sum(la) / len(la)))
@@ -109,7 +111,7 @@ def _route(p, plan) -> str:
         homes = [xy(v.home) for v in {id(v.home): v for v in p.V}.values()]
         spots = _labels([(x["stop"], a, b) for _, _, x, a, b in dots], homes, legs, W) if len(dots) <= 30 else []
         for n, k, x, a, b in dots:
-            out.append(f'<g style="{_c(k)}"><title>{h(x["stop"])}, {x["start"][-5:]}</title>'
+            out.append(f'<g style="{_c(k)}"><title>{h(x["stop"])}, {when(x)}</title>'
                        f'<circle cx="{a:.1f}" cy="{b:.1f}" r="9" fill="var(--bg)" stroke="var(--c)" stroke-width="2"/>'
                        f'<text x="{a:.1f}" y="{b + 4:.1f}" text-anchor="middle">{n}</text></g>')
         for text, a, b, anchor in spots:
@@ -121,7 +123,7 @@ def _route(p, plan) -> str:
         out.append("</svg>")
     out.append('<h2>Stops</h2><div class="cols">')
     for k, r in rows:
-        items = "".join(f"<li>{x['start'][-5:]} &nbsp;{h(x['stop'])}</li>" for x in r) or "<li>Not used</li>"
+        items = "".join(f"<li>{when(x)} &nbsp;{h(x['stop'])}</li>" for x in r) or "<li>Not used</li>"
         out.append(f'<div class="card" style="{_c(k)}"><b>{h(p.V[k].id)}</b><ul>{items}</ul></div>')
     out.append("</div>")
     if plan["skipped"]:
@@ -171,7 +173,7 @@ def _assign(p, plan) -> str:
         out.append(f'<div class="card" style="{_c(0)}"><b>{h(g.id)}</b><p>{len(names)} in'
                    + (f", holds {h(cap)}" if cap else "") + f"</p><ul>{items}</ul></div>")
     out.append("</div>")
-    if plan["left_out"]:
+    if (plan["left_out"] or []):
         out.append(f"<h2>Left out</h2><p>{h(', '.join(plan['left_out']))}</p>")
     return "".join(out)
 
@@ -185,7 +187,7 @@ def _select(p, plan) -> str:
             z = sum(o.uses.get(d, 0) for o in p.opts if o.id in picked)
             pct = min(100, 100 * z / cap) if cap else 0
             out.append(f'<tr><td>{h(d)}</td><td><div class="track"><div class="bar" style="width:{pct:.0f}%"></div></div></td>'
-                       f'<td class="num">{nice(round(z, 2))} of {nice(cap)}</td></tr>')
+                       f'<td class="num">{nice(round(z, 6))} of {nice(cap)}</td></tr>')
         out.append("</table>")
     for title, keep in (("Picked", True), ("Not picked", False)):
         rows = [o for o in p.opts if (o.id in picked) == keep]
