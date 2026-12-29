@@ -23,9 +23,12 @@ def _open(problem: Any):
         raise InputError([{"path": "/kind", "message": "missing `kind`" if name is None else f"unknown kind {name!r}",
                            "hint": "one of: " + ", ".join(KINDS)}])
     kind, errs = KINDS[name], Problems()
-    clean = validate(problem, kind.FIELDS, "", errs)
-    errs.raise_if_any()
-    p = kind.prepare(problem, clean, errs)
+    try:
+        clean = validate(problem, kind.FIELDS, "", errs)
+        errs.raise_if_any()
+        p = kind.prepare(problem, clean, errs)
+    except RecursionError:
+        raise InputError([{"path": "/", "message": "the problem is nested too deeply"}]) from None
     errs.raise_if_any()
     return kind, p
 
