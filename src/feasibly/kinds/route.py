@@ -380,11 +380,11 @@ def extract(value, b: Built, p: NS) -> dict:
             seq.append(nxt)
             here = nxt
         seen |= set(seq)
-        rows = []
+        rows, leave = [], v.start
         for n, j in enumerate(seq):
             # Start each job as early as the route allows, unless the solver held it to a promised time.
             s = p.S[j]
-            arrive = v.start + p.out[k][j] if n == 0 else leave + p.between[seq[n - 1]][j]
+            arrive = leave + (p.out[k][j] if n == 0 else p.between[seq[n - 1]][j])
             start = max(arrive, s.window[0]) if s.window else arrive
             if j in b.vars.held:
                 start = max(start, value(b.vars.t[j]))

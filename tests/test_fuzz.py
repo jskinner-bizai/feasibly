@@ -21,7 +21,9 @@ def spots(v, path=()):
 def corrupt(p, r):
     p = copy.deepcopy(p)
     for _ in range(r.randint(1, 2)):
-        path = r.choice([s for s in spots(p) if s])
+        path = r.choice([s for s in spots(p) if s] or [None])
+        if path is None:
+            break
         at = p
         for k in path[:-1]:
             at = at[k]
