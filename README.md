@@ -12,18 +12,21 @@
 ## Try it
 
 ```sh
-uvx feasibly example roster > problem.json
-uvx feasibly solve problem.json
+uv tool install "feasibly[mcp] @ git+https://github.com/jskinner-bizai/feasibly"
+feasibly example roster > problem.json
+feasibly solve problem.json
 ```
+
+No [uv](https://docs.astral.sh/uv/)? `pip install "feasibly[mcp] @ git+https://github.com/jskinner-bizai/feasibly"` works too. It is not on PyPI yet, so install from here.
 
 Or give it to your agent:
 
 ```sh
-npx skills add jskinner-bizai/feasibly                          # as a skill
-claude mcp add feasibly -- uvx --from 'feasibly[mcp]' feasibly mcp    # as an MCP server
+npx skills add jskinner-bizai/feasibly      # as a skill
+claude mcp add feasibly -- feasibly mcp     # as an MCP server
 ```
 
-Any MCP client works: the command is `uvx --from feasibly[mcp] feasibly mcp`. Three tools: `planning_guide`, `solve_plan`, `check_plan`.
+Any MCP client works: the command is `feasibly mcp`. Three tools: `planning_guide`, `solve_plan`, `check_plan`.
 
 ## What a dead end looks like
 

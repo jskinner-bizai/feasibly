@@ -133,7 +133,7 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("problem")
     s.add_argument("plan")
     s.add_argument("-o", "--out", default="-", metavar="FILE")
-    s = cmd("mcp", "serve the same tools over MCP (needs: pip install 'feasibly[mcp]')")
+    s = cmd("mcp", "serve the same tools over MCP (needs: pip install 'mcp>=2')")
     s.add_argument("--http", metavar="HOST:PORT", help="serve over HTTP at /mcp instead of standard input. No login: put it "
                    "behind your own proxy before opening it to the internet")
     return ap

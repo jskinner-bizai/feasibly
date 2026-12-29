@@ -26,7 +26,7 @@ def build():
     try:
         from mcp.server.mcpserver import MCPServer
     except ImportError as e:
-        raise SystemExit("feasibly mcp needs the MCP SDK, version 2 or later: pip install 'feasibly[mcp]'") from e
+        raise SystemExit("feasibly mcp needs the MCP SDK, version 2 or later: pip install 'mcp>=2'") from e
     from mcp.types import ToolAnnotations
 
     app = MCPServer("feasibly", instructions=INTRO, version=__version__, log_level="WARNING")

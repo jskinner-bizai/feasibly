@@ -8,7 +8,8 @@ description: Make or fix plans that must satisfy hard rules, using a solver inst
 Working out rosters, routes, schedules or assignments by reasoning is slow and leaves no proof. `feasibly` finds
 the best plan in seconds, checks every rule, and says what to change when nothing fits.
 
-Run it with `uvx feasibly` (or `feasibly` if installed). Everything is JSON in, JSON out, offline, no key.
+Everything is JSON in, JSON out, offline, no key. If `feasibly --version` fails, install it with
+`uv tool install "feasibly @ git+https://github.com/jskinner-bizai/feasibly"` (it is not on PyPI yet).
 
 ## Steps
 
