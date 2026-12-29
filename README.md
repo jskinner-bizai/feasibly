@@ -7,7 +7,7 @@
 - **Written for agents.** Plain JSON in, plain JSON out. No modelling language, no API key, no network, no prompts to hang on.
 - **Dead ends come with a way out.** You get the rules that collide and up to three small changes. Each one was applied and solved before you see it.
 - **Re-plans without the reshuffle.** Someone calls in sick? Pass the old plan and it moves as few people as possible.
-- **Never hands back a broken plan.** A separate checker, which shares no rules with the solver, tests every result first.
+- **Never hands back a broken plan.** A separate checker tests every result first.
 
 ## Try it
 
@@ -81,7 +81,7 @@ The jobs, every answer and the grader are in [`bench/agents`](bench/agents). Har
 ## How we know it is right
 
 - **Brute force.** For thousands of small random problems, the tests list every possible plan and confirm the solver agrees on whether one exists and what the best score is.
-- **Two implementations.** The solver and the checker are written separately, and each tests the other.
+- **Two implementations.** The solver and the checker are written separately, and each tests the other. They share only the code that reads your input, which has its own hand-written tests.
 - **Fuzzing.** Randomly corrupted input must give a clear error or a correct answer, never a crash.
 - **Every fix is re-solved** in the tests, as it is at run time.
 
