@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with: { python-version: "${{ matrix.python }}" }
-      - run: uv venv
+      - run: uv venv --clear --python ${{ matrix.python }}
       - run: uv pip install -e ".[mcp,dev]"
       - run: uv run --no-sync ruff check src tests bench
       - run: uv run --no-sync pytest -q
