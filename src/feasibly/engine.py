@@ -47,6 +47,7 @@ def _optimise(kind, p, keep: dict | None, seconds: float, workers: int):
     """Work through the goals in order, locking in each one before the next."""
     end = time.monotonic() + seconds
     mo = Model()
+    p.keep = keep
     b = kind.build(mo, p)
     m, stages = mo.m, []
     if keep is not None:
@@ -79,7 +80,7 @@ def _optimise(kind, p, keep: dict | None, seconds: float, workers: int):
         if expr is None:
             break
         got = s.value(expr)  # exact; the reported objective is a float
-        report.append({"goal": name, "proven": status == "optimal"})
+        report.append({"goal": name, "proven": status == "optimal" and name not in b.rough})
         m.clear_objective()
         m.add(expr <= got) if sense == "min" else m.add(expr >= got)
         m.clear_hints()
@@ -175,6 +176,8 @@ def _explain(kind, p, problem: dict, seconds: float, workers: int) -> dict:
         if status == "feasible":
             bent = _trim(problem, rules, bent, end, workers)
         for more in range(max(rules[i].tries for i, _ in bent)):
+            if more and time.monotonic() >= end:
+                break
             says, ops = _spell(rules, bent, more)
             sig = tuple(sorted(says))
             if sig in seen:
@@ -256,7 +259,7 @@ def _works(problem: dict, ops: list[dict], seconds: float, workers: int) -> bool
 
 def _replays(problem: dict, ops: list[dict], workers: int) -> bool:
     """One more run exactly as the caller will do it, with their goals. A second is enough to catch a contradiction."""
-    return solve(apply_patch(problem, ops), time_limit=1.0, explain=False, workers=workers)["status"] != "infeasible"
+    return solve(apply_patch(problem, ops), time_limit=1.0, explain=False, workers=workers)["status"] in ("optimal", "feasible")
 
 
 def _clashes(mo: Model, end: float) -> list[list[str]]:

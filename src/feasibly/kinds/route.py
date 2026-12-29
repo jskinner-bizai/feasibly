@@ -7,7 +7,7 @@ from types import SimpleNamespace as NS
 
 from ..model import Model, Rule
 from ..patch import drop, put
-from ..spec import F, Problems, dec, esc, fits, nice, parse_time, scale, show_time, total, unknown, up, whole
+from ..spec import F, Problems, dec, esc, fits, last_time, nice, parse_time, scale, show_time, total, unknown, up, whole
 from .base import Built, ids, join, known, plural, small_enough, top, unlimited
 
 NAME = "route"
@@ -174,6 +174,7 @@ def build(mo: Model, p: NS) -> Built:
     n = len(S)
     span = sum(s.mins for s in S) + sum(max(r, default=0) for r in p.between)
     windows = [x for s in S if s.window for x in s.window]
+    latest = last_time(p.style)
     lo = min([v.start for v in V] + (windows if mo.relax else []), default=0)
     hi = max([v.end for v in V] + windows, default=0) + (span if mo.relax else 0)
     if mo.relax:
@@ -225,8 +226,8 @@ def build(mo: Model, p: NS) -> Built:
             [put(raw, f"/vehicles/{v.i}/start", show_time(v.start - x, p.style))]), step=5), max(5, v.start - lo))
         end_slack = mo.give(Rule("shift", f"{v.id} must be back by {show_time(v.end, p.style)}", 14000, 60,
                                  lambda x, v=v: (
-            f"Let {v.id} finish at {show_time(v.end + x, p.style)} instead of {show_time(v.end, p.style)}",
-            [put(raw, f"/vehicles/{v.i}/end", show_time(v.end + x, p.style))]), step=5), 1440)
+            f"Let {v.id} finish at {show_time(min(latest, v.end + x), p.style)} instead of {show_time(v.end, p.style)}",
+            [put(raw, f"/vehicles/{v.i}/end", show_time(min(latest, v.end + x), p.style))]), step=5), max(1440, hi - v.end))
         arcs = [(0, 0, idle)]
         for j, s in enumerate(S):
             first, last = mo.flag("first"), mo.flag("last")
@@ -527,9 +528,7 @@ def changes(p: NS, old: dict, new: dict) -> list[dict]:
         if a.get(s.id) != b.get(s.id):
             say = lambda x: f"{x[0]} at {x[1]}" if x else "not visited"  # noqa: E731
             out.append({"stop": s.id, "was": say(a.get(s.id)), "now": say(b.get(s.id))})
-    if any(s in p.sid for s in a):
-        out += [{"stop": s, "was": f"{v} at {at}", "now": "no longer in the problem"} for s, (v, at) in a.items() if s not in p.sid]
-    return out
+    return out + [{"stop": s, "was": f"{v} at {at}", "now": "no longer in the problem"} for s, (v, at) in a.items() if s not in p.sid]
 
 
 def table(p: NS, plan: dict) -> list[str]:

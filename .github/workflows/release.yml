@@ -19,6 +19,7 @@ jobs:
           grep -q "__version__ = \"$v\"" src/feasibly/__init__.py
           grep -q "^## $v" CHANGELOG.md
       - run: uv build && uvx twine check --strict dist/*
+      - run: test -f "dist/feasibly-${GITHUB_REF_NAME#v}-py3-none-any.whl" && test -f "dist/feasibly-${GITHUB_REF_NAME#v}.tar.gz"
       - name: Test the built wheel, not the source
         run: |
           uv venv --clear --python 3.13

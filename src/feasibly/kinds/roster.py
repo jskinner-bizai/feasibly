@@ -8,7 +8,7 @@ from types import SimpleNamespace as NS
 
 from ..model import Model, Rule
 from ..patch import drop, put
-from ..spec import F, Problems, day_of, dec, esc, minutes_at, nice, parse_date, parse_time, scale, show_time, up, whole
+from ..spec import F, Problems, day_of, dec, esc, fits, minutes_at, nice, parse_date, parse_time, scale, show_time, up, whole
 from .base import Built, ids, join, known, plural, small_enough, top
 
 NAME = "roster"
@@ -171,12 +171,15 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
                 return []
             return [j for j, s in enumerate(shifts) if s.start < b[1] and a[1] < s.end]
         if isinstance(e, str):
+            named = [n for n, name in enumerate(_NAMES) if len(e) >= 3 and name.startswith(e.lower())]
+            if named and (e in by_id or e in tmpl):
+                errs.add(path, f"{e!r} is both a weekday and a shift", "rename the shift, or use dates")
+                return []
             if e in by_id:
                 return [by_id[e]]
             if e in tmpl:
                 return [j for j, s in enumerate(shifts) if s.t == e]
             days = None
-            named = [n for n, name in enumerate(_NAMES) if len(e) >= 3 and name.startswith(e.lower())]
             if named:
                 want = named[0]
                 days = lambda d: d.weekday() == want  # noqa: E731
@@ -190,6 +193,7 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
                      str(e), list(tmpl) + list(by_id), n=1, cutoff=0.55) or None) if isinstance(e, str) else None)
         return []
 
+    fits([p["rate"] or 0 for p in c["people"]], "/people", errs, times=max(1, sum(s.mins for s in shifts)))
     people = []
     for i, p in enumerate(c["people"]):
         at = f"/people/{i}"
@@ -217,6 +221,11 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
     return NS(raw=raw, shifts=shifts, people=people, who=who, by_id=by_id, fixed=fixed, groups=groups,
               rest=math.ceil(dec(r["min_rest_hours"]) * 60), row=r["max_days_in_row"], per_day=r["max_shifts_per_day"],
               goal=c["goal"], bend=c["may_bend"])
+
+
+def _floor2(m: int):
+    """Minutes as hours with two decimals, rounded down so the result never asks for more than `m`."""
+    return whole(m * 100 // 60 / 100)
 
 
 def _hrs(m: int) -> str:
@@ -319,8 +328,8 @@ def build(mo: Model, p: NS) -> Built:
             text = (f"{q.id} cannot work both {S[j].id} and {S[k].id}: "
                     + ("they overlap" if why == "overlap" else f"only {_hrs(gap)} rest between them"))
             m.add(x[i, j] + x[i, k] <= 1 + mo.give(Rule(why, text, 60000, 0, None if why == "overlap" else (
-                lambda a, gap=gap: (f"Lower min_rest_hours to {nice(gap / 60)}",
-                                    [put(raw, "/rules/min_rest_hours", whole(gap / 60))]))), 1))
+                lambda a, gap=gap: (f"Lower min_rest_hours to {nice(_floor2(gap))}",
+                                    [put(raw, "/rules/min_rest_hours", _floor2(gap))]))), 1))
         hours = sum(x[i, j] * s.mins for j, s in enumerate(S))
         total = sum(s.mins for s in S)
 
@@ -365,7 +374,7 @@ def build(mo: Model, p: NS) -> Built:
                     m.add(sum(on[r] for r in run) <= p.row + mo.give(Rule(
                         "max_days_in_row", f"{q.id} works at most {p.row} days in a row (from {d})", 50000, 0,
                         lambda a: (f"Allow {p.row + a} days in a row",
-                                   [put(raw, "/rules/max_days_in_row", p.row + a)]), tries=7), 1))
+                                   [put(raw, "/rules/max_days_in_row", p.row + a)]), tries=min(31, len(dates))), 1))
     for k, i, j in p.fixed:
         m.add(x[i, j] >= 1 - mo.give(Rule(
             "fixed", f"{P[i].id} is already promised {S[j].id}", 25000, 0,
@@ -408,7 +417,7 @@ def build(mo: Model, p: NS) -> Built:
 
     def distance(prev):
         old = {p.by_id[s]: {p.who[n] for n in names if n in p.who} for s, names in prev["assignments"].items() if s in p.by_id}
-        return sum((1 - v) if i in old.get(j, ()) else v for (i, j), v in x.items()) if old else None
+        return sum((1 - v) if i in old.get(j, ()) else v for (i, j), v in x.items()) if old or not prev["assignments"] else None
 
     return Built(x, goals, distance)
 
@@ -535,10 +544,8 @@ def changes(p: NS, old: dict, new: dict) -> list[dict]:
         a, b = set(old["assignments"].get(s.id, [])), set(new["assignments"].get(s.id, []))
         if a != b:
             out.append({"shift": s.id, "off": sorted(a - b), "on": sorted(b - a)})
-    if any(s in p.by_id for s in old["assignments"]):
-        out += [{"shift": s, "off": sorted(names), "on": [], "note": "no longer in the problem"}
-                for s, names in old["assignments"].items() if s not in p.by_id and names]
-    return out
+    return out + [{"shift": s, "off": sorted(names), "on": [], "note": "no longer in the problem"}
+                  for s, names in old["assignments"].items() if s not in p.by_id and names]
 
 
 def table(p: NS, plan: dict) -> list[str]:

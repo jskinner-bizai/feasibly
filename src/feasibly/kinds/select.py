@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from types import SimpleNamespace as NS
 
 from ..model import Model, Rule
@@ -78,14 +79,14 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
 def build(mo: Model, p: NS) -> Built:
     m, raw, opts = mo.m, p.raw, p.opts
     x = [mo.flag("x") for _ in opts]
-    spend = []
+    used_up, rough = [], set()
     for d, cap in p.limits.items():
         z = [o.uses.get(d, 0) for o in opts]
         f = scale(z + [cap])
         most = sum(up(k, f) for k in z)
         taken = sum(v * up(k, f) for v, k in zip(x, z))
         if most:
-            spend.append((taken, most))
+            used_up.append([up(k, f) for k in z])
         m.add(taken <= up(cap, f) + mo.give(Rule(
             "limit", f"{d} is limited to {nice(cap)}", 12000, 0,
             lambda a, d=d, cap=cap, f=f: (f"Raise {d} to {nice(whole(cap + a / f))} from {nice(cap)}",
@@ -120,15 +121,21 @@ def build(mo: Model, p: NS) -> Built:
     goals = {"fewest": (sum(x), "min")}
     if any(o.value for o in opts):
         goals["value"] = (sum(v * up(o.value, f) for v, o in zip(x, opts)), "max")
-    if spend:
-        # Budgets have different units, so compare each as a share of everything on offer.
-        goals["spend"] = (sum(e * max(1, 10**12 // s) for e, s in spend) if len(spend) > 1 else spend[0][0], "min")
+    if used_up:
+        # Budgets have different units, so compare each as a share of everything on offer: used / total, added up
+        # over a common denominator. When that gets too big to be exact, say the result is not proven.
+        shares = [(z, sum(z)) for z in used_up]
+        shares = [([v // g for v in z], s // g) for z, s in shares for g in [math.gcd(*z)]]
+        whole_share = math.lcm(*(s for _, s in shares))
+        if whole_share * len(shares) > 10**15:
+            whole_share, rough = 10**15 // len(shares), {"spend"}
+        goals["spend"] = (sum(x[i] * sum(z[i] * (whole_share // s) for z, s in shares) for i in range(len(opts))), "min")
 
     def distance(prev):
         was = {p.oid[n] for n in prev["picked"] if n in p.oid}
         return sum((1 - v) if i in was else v for i, v in enumerate(x))
 
-    return Built(x, goals, distance)
+    return Built(x, goals, distance, rough=frozenset(rough))
 
 
 def extract(value, b: Built, p: NS) -> dict:

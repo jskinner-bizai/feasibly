@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import re
 from typing import Any
 
 
@@ -10,8 +11,11 @@ class PatchError(ValueError):
     """The patch is malformed or does not fit the document."""
 
 
+_NUMBER = re.compile(r"0|[1-9][0-9]{0,8}")
+
+
 def _index(key: str, size: int, path: str) -> int:
-    if not key.isdecimal() or int(key) >= size:
+    if not _NUMBER.fullmatch(key) or int(key) >= size:
         raise PatchError(f"no entry {key!r} in the list at {path}")
     return int(key)
 
@@ -78,7 +82,7 @@ def order(ops: list[dict]) -> list[dict]:
 
     def key(op):
         head, _, tail = op["path"].rpartition("/")
-        return (op["op"] == "remove", head, -int(tail) if tail.isdigit() else 0)
+        return (op["op"] == "remove", head, -int(tail) if _NUMBER.fullmatch(tail) else 0)
 
     seen, out = set(), []
     for op in sorted(ops, key=key):

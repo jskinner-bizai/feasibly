@@ -30,7 +30,7 @@ feasibly solve problem.json -o result.json
  "seconds": 0.1}
 ```
 
-Take the first fix, solve again, and draw the week:
+(Python 3.10 to 3.14.) Take the first fix, solve again, and draw the week:
 
 ```sh
 feasibly apply problem.json result.json --fix 1 > fixed.json
@@ -82,7 +82,7 @@ Every answer was right. So reach for feasibly when:
 - the same kind of plan gets made **every week**, and you want one tested tool instead of fresh code each time
 - someone will ask **"are you sure?"** and you want proof it is the best plan, a checker, or a list of exactly what changed
 
-The jobs, every answer and the grader are in [`bench/agents`](https://github.com/jskinner-bizai/feasibly/tree/main/bench/agents). Harder jobs that break any column are very welcome.
+The jobs, every answer and the grader are in [`bench/agents`](https://github.com/jskinner-bizai/feasibly/tree/main/bench/agents). The answers for the impossible week are prose, so the grader skips them; each suggested way out was rebuilt and solved. Harder jobs that break any column are very welcome.
 
 ## How we know it is right
 
