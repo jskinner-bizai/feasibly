@@ -1,0 +1,524 @@
+"""Staff rosters: who works which shift."""
+
+from __future__ import annotations
+
+import datetime as dt
+from types import SimpleNamespace as NS
+
+from ..model import Model, Rule
+from ..patch import drop, put
+from ..spec import F, Problems, day_of, esc, minutes_at, nice, parse_date, parse_time, show_time, whole
+from .base import Built, ids, join, known, plural, top
+
+NAME = "roster"
+BLURB = "Who works which shift: availability, skills, hours, rest, fairness."
+BEND = ("need", "max_hours", "min_hours", "unavailable", "max_shifts_per_day", "together", "apart", "fixed")
+NEVER = ("skill", "rest", "overlap", "max_days_in_row")
+GOALS = ("requests", "fair", "cost")
+DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+_when = "shift id, date, 'date/date' range, weekday such as 'sat', or {start, end}"
+_skills = F("map", "at least this many people with each skill", of=F("int", lo=0))
+
+FIELDS = top({
+    "shifts": F("list", req=True, of=F("obj", fields={
+        "id": F("str", req=True),
+        "start": F("time", "ISO time, or HH:MM when `dates` is given", req=True),
+        "end": F("time", "an HH:MM end at or before the start means the next day", req=True),
+        "need": F("int", "people needed", default=1, lo=0),
+        "max": F("int", "most people allowed. Default: same as need", lo=0),
+        "skills": _skills,
+        "dates": F("any", "repeat this shift: a list of dates or 'first/last'. Ids become id@date",
+                   alts=[F("str"), F("list", of=F("date"))]),
+        "on": F("list", "keep only these weekdays of `dates`", of=F("str", enum=DAYS)),
+        "overrides": F("map", "per-date changes to a repeated shift", of=F("obj", fields={
+            "need": F("int", lo=0), "max": F("int", lo=0), "skills": _skills,
+            "closed": F("bool", "drop the shift on this date")})),
+    })),
+    "people": F("list", req=True, of=F("obj", fields={
+        "id": F("str", req=True),
+        "skills": F("list", of=F("str"), default=list),
+        "max_hours": F("num", "over the whole roster", lo=0),
+        "max_hours_per_week": F("num", "Monday to Sunday", lo=0),
+        "min_hours": F("num", "over the whole roster", lo=0),
+        "unavailable": F("list", _when, of=F("any"), default=list),
+        "prefers": F("list", _when, of=F("any"), default=list),
+        "avoids": F("list", _when, of=F("any"), default=list),
+        "rate": F("num", "pay per hour, used by the cost goal", lo=0),
+    })),
+    "rules": F("obj", fields={
+        "min_rest_hours": F("num", "between the end of one shift and the start of the next", default=0, lo=0),
+        "max_days_in_row": F("int", lo=1),
+        "max_shifts_per_day": F("int", lo=1),
+    }, default=lambda: {"min_rest_hours": 0, "max_days_in_row": None, "max_shifts_per_day": None}),
+    "fixed": F("list", "assignments already promised", default=list, of=F("obj", fields={
+        "person": F("str", req=True), "shift": F("str", req=True)})),
+    "together": F("list", "these people only work a shift together", default=list, of=F("list", of=F("str"))),
+    "apart": F("list", "these people never share a shift", default=list, of=F("list", of=F("str"))),
+}, NAME, GOALS, ["requests", "fair"], BEND, NEVER)
+
+EXAMPLE = {
+    "kind": "roster",
+    "shifts": [
+        {"id": "open", "start": "07:00", "end": "15:00", "dates": "2027-01-04/2027-01-10", "need": 1,
+         "skills": {"keys": 1}},
+        {"id": "close", "start": "14:00", "end": "22:00", "dates": "2027-01-04/2027-01-10", "need": 1,
+         "overrides": {"2027-01-09": {"need": 2}}},
+    ],
+    "people": [
+        {"id": "Ana", "skills": ["keys"], "max_hours": 40, "unavailable": ["sun"], "prefers": ["open"]},
+        {"id": "Ben", "skills": ["keys"], "max_hours": 40, "unavailable": ["2027-01-06"]},
+        {"id": "Cal", "max_hours": 32, "avoids": ["sat"]},
+        {"id": "Dee", "max_hours": 24},
+    ],
+    "rules": {"min_rest_hours": 11, "max_days_in_row": 5},
+}
+
+
+def _dates(v, path: str, errs: Problems) -> list[dt.date]:
+    if isinstance(v, list):
+        return [d for d in map(parse_date, v) if d]
+    a, _, b = v.partition("/")
+    first, last = parse_date(a), parse_date(b or a)
+    if not first or not last or last < first:
+        errs.add(path, f"cannot read {v!r} as dates", "use '2027-01-04/2027-01-10' or a list of dates")
+        return []
+    if (last - first).days > 370:
+        errs.add(path, "more than a year of dates", "solve a few weeks at a time")
+        return []
+    return [first + dt.timedelta(days=i) for i in range((last - first).days + 1)]
+
+
+def prepare(raw: dict, c: dict, errs: Problems) -> NS:
+    tmpl = ids(c["shifts"], "/shifts", errs)
+    who = ids(c["people"], "/people", errs)
+    shifts: list[NS] = []
+    for i, s in enumerate(c["shifts"]):
+        at = f"/shifts/{i}"
+        a, b = parse_time(s["start"]), parse_time(s["end"])
+        rows = []
+        if s["dates"] is not None:
+            if a[0] != "clock" or b[0] != "clock":
+                errs.add(at, "with `dates`, start and end must be HH:MM")
+                continue
+            for d in _dates(s["dates"], at + "/dates", errs):
+                if s["on"] and DAYS[d.weekday()] not in s["on"]:
+                    continue
+                iso, o = d.isoformat(), (s["overrides"] or {}).get(d.isoformat()) or {}
+                if o.get("closed"):
+                    continue
+                end = b[1] if b[1] > a[1] else b[1] + 1440
+                need = o["need"] if o.get("need") is not None else s["need"]
+                cap = o["max"] if o.get("max") is not None else s["max"] if s["max"] is not None else None
+                rows.append(NS(id=f"{s['id']}@{iso}", t=s["id"], i=i, date=iso, start=minutes_at(d, a[1]),
+                               end=minutes_at(d, end), need=need, cap=cap,
+                               skills=o.get("skills") or s["skills"] or {}))
+            for k in s["overrides"] or {}:
+                if parse_date(k) is None:
+                    errs.add(f"{at}/overrides/{esc(k)}", "override keys must be dates")
+        else:
+            if a[0] != "date" or b[0] != "date":
+                errs.add(at, "start and end need a date as well as a time",
+                         "use '2027-01-04T07:00', or add `dates` to repeat an HH:MM shift")
+                continue
+            if b[1] <= a[1]:
+                errs.add(at, f"shift {s['id']!r} ends before it starts")
+                continue
+            rows.append(NS(id=s["id"], t=s["id"], i=i, date=None, start=a[1], end=b[1], need=s["need"],
+                           cap=s["max"], skills=s["skills"] or {}))
+        for r in rows:
+            r.mins = r.end - r.start
+            r.cap = r.need if r.cap is None else r.cap
+            if r.cap < r.need:
+                errs.add(at, f"{r.id}: max {r.cap} is below need {r.need}")
+            for k, n in r.skills.items():
+                if n > r.cap:
+                    errs.add(at + "/skills", f"{r.id}: wants {n} with skill {k!r} but at most {r.cap} people")
+        shifts += rows
+    known_skills = {k for p in c["people"] for k in p["skills"]}
+    for i, s in enumerate(c["shifts"]):
+        for k in s["skills"] or {}:
+            if k not in known_skills:
+                known(k, known_skills, f"/shifts/{i}/skills/{esc(k)}", "person with the skill", errs)
+    by_id = {s.id: j for j, s in enumerate(shifts)}
+
+    def hits(e, path: str, touch: bool) -> list[int]:
+        """Shift indexes an availability or preference entry covers."""
+        if isinstance(e, dict):
+            a, b = parse_time(e.get("start")), parse_time(e.get("end"))
+            if set(e) != {"start", "end"} or not a or not b or a[0] != "date" or b[0] != "date" or b[1] <= a[1]:
+                errs.add(path, "a window needs ISO `start` and `end`, start first")
+                return []
+            return [j for j, s in enumerate(shifts) if s.start < b[1] and a[1] < s.end]
+        if isinstance(e, str):
+            if e in by_id:
+                return [by_id[e]]
+            if e in tmpl:
+                return [j for j, s in enumerate(shifts) if s.t == e]
+            days = None
+            if e.lower()[:3] in DAYS and e.isalpha():
+                want = DAYS.index(e.lower()[:3])
+                days = lambda d: d.weekday() == want  # noqa: E731
+            elif parse_date(e.split("/")[0]):
+                span = set(_dates(e, path, errs))
+                days = lambda d: d in span  # noqa: E731
+            if days:
+                return [j for j, s in enumerate(shifts)
+                        if days(day_of(s.start)) or (touch and days(day_of(s.end - 1)))]
+        errs.add(path, f"cannot match {e!r} to a shift, date, weekday or window",
+                 (lambda h: h and f"did you mean {h!r}?")(__import__("difflib").get_close_matches(
+                     str(e), list(tmpl) + list(by_id), n=1, cutoff=0.55) or None) if isinstance(e, str) else None)
+        return []
+
+    people = []
+    for i, p in enumerate(c["people"]):
+        at = f"/people/{i}"
+        people.append(NS(
+            id=p["id"], i=i, skills=set(p["skills"]),
+            max=None if p["max_hours"] is None else round(p["max_hours"] * 60),
+            week=None if p["max_hours_per_week"] is None else round(p["max_hours_per_week"] * 60),
+            min=None if p["min_hours"] is None else round(p["min_hours"] * 60), rate=p["rate"] or 0,
+            off=[(k, e, hits(e, f"{at}/unavailable/{k}", True)) for k, e in enumerate(p["unavailable"])],
+            likes=sorted({j for k, e in enumerate(p["prefers"]) for j in hits(e, f"{at}/prefers/{k}", False)}),
+            dislikes=sorted({j for k, e in enumerate(p["avoids"]) for j in hits(e, f"{at}/avoids/{k}", False)})))
+    fixed = []
+    for k, f in enumerate(c["fixed"]):
+        ok = known(f["person"], who, f"/fixed/{k}/person", "person", errs)
+        if known(f["shift"], by_id, f"/fixed/{k}/shift", "shift", errs) and ok:
+            fixed.append((k, who[f["person"]], by_id[f["shift"]]))
+    groups = {}
+    for g in ("together", "apart"):
+        groups[g] = []
+        for k, names in enumerate(c[g]):
+            good = [n for j, n in enumerate(names) if known(n, who, f"/{g}/{k}/{j}", "person", errs)]
+            groups[g].append((k, [who[n] for n in good]))
+    r = c["rules"]
+    return NS(raw=raw, shifts=shifts, people=people, who=who, by_id=by_id, fixed=fixed, groups=groups,
+              rest=round(r["min_rest_hours"] * 60), row=r["max_days_in_row"], per_day=r["max_shifts_per_day"],
+              goal=c["goal"], bend=c["may_bend"])
+
+
+def _hrs(m: int) -> str:
+    return nice(m / 60) + "h"
+
+
+def _week(m: int) -> dt.date:
+    d = day_of(m)
+    return d - dt.timedelta(days=d.weekday())
+
+
+def _say(e) -> str:
+    return f"{e['start']} to {e['end']}" if isinstance(e, dict) else str(e)
+
+
+def _targets(p: NS) -> list[int]:
+    """A fair share of the hours for each person, in proportion to how much they can work."""
+    weeks = len({_week(s.start) for s in p.shifts}) or 1
+    caps = [q.max if q.max is not None else q.week * weeks if q.week is not None else None for q in p.people]
+    top_cap = max([c for c in caps if c] or [1])
+    caps = [top_cap if c is None else c for c in caps]
+    total = sum(s.need * s.mins for s in p.shifts)
+    return [round(total * c / (sum(caps) or 1)) for c in caps]
+
+
+def build(mo: Model, p: NS) -> Built:
+    m, S, P = mo.m, p.shifts, p.people
+    x = {(i, j): mo.flag("x") for i in range(len(P)) for j in range(len(S))}
+    raw = p.raw
+
+    def need_patch(s, fld, value):
+        if s.date is None:
+            return [put(raw, f"/shifts/{s.i}/{fld}", value)]
+        base, src = f"/shifts/{s.i}/overrides", raw["shifts"][s.i].get("overrides")
+        if not src:
+            return [{"op": "add", "path": base, "value": {s.date: {fld: value}}}]
+        if s.date not in src:
+            return [{"op": "add", "path": f"{base}/{s.date}", "value": {fld: value}}]
+        return [put(raw, f"{base}/{s.date}/{fld}", value)]
+
+    for j, s in enumerate(S):
+        got = sum(x[i, j] for i in range(len(P)))
+        if s.need:
+            m.add(got >= s.need - mo.give(Rule(
+                "need", f"{s.id} needs {plural(s.need, 'person', 'people')}", 30000, 10000,
+                lambda a, s=s: (f"Run {s.id} with {s.need - a} instead of {s.need}", need_patch(s, "need", s.need - a))),
+                s.need))
+        m.add(got <= s.cap + mo.give(Rule(
+            "need", f"{s.id} takes at most {plural(s.cap, 'person', 'people')}", 30000, 10000,
+            lambda a, s=s: (f"Allow {s.cap + a} people on {s.id} instead of {s.cap}", need_patch(s, "max", s.cap + a))),
+            len(P)))
+        for k, n in s.skills.items():
+            if n:
+                have = [i for i, q in enumerate(P) if k in q.skills]
+                m.add(sum(x[i, j] for i in have) >= n - mo.give(Rule(
+                    "skill", f"{s.id} needs {n} with {k} ({join(P[i].id for i in have)} {'has' if len(have) == 1 else 'have'} it)",
+                    90000, 20000, lambda a, s=s, k=k, n=n: (
+                        f"Run {s.id} with {n - a} {k} instead of {n}",
+                        need_patch(s, "skills", {**s.skills, k: n - a}))), n))
+
+    order = sorted(range(len(S)), key=lambda j: (S[j].start, S[j].end))
+    clash = []
+    for a, j in enumerate(order):
+        for k in order[a + 1:]:
+            gap = S[k].start - S[j].end
+            if gap < 0:
+                clash.append((j, k, "overlap", gap))
+            elif gap < p.rest:
+                clash.append((j, k, "rest", gap))
+    dates = sorted({day_of(s.start) for s in S})
+    weeks = sorted({_week(s.start) for s in S})
+    for i, q in enumerate(P):
+        at = f"/people/{q.i}"
+        for k, e, js in q.off:
+            if js:
+                m.add(sum(x[i, j] for j in js) <= mo.give(Rule(
+                    "unavailable", f"{q.id} is unavailable: {_say(e)}", 15000, 4000,
+                    lambda a, q=q, e=e, at=at, k=k: (f"Ask {q.id} to work despite being unavailable ({_say(e)})",
+                                                     [drop(f"{at}/unavailable/{k}")])), len(js)))
+        for j, k, why, gap in clash:
+            text = (f"{q.id} cannot work both {S[j].id} and {S[k].id}: "
+                    + ("they overlap" if why == "overlap" else f"only {_hrs(gap)} rest between them"))
+            m.add(x[i, j] + x[i, k] <= 1 + mo.give(Rule(why, text, 60000, 0, None if why == "overlap" else (
+                lambda a, gap=gap: (f"Lower min_rest_hours to {nice(gap / 60)}",
+                                    [put(raw, "/rules/min_rest_hours", whole(gap / 60))]))), 1))
+        hours = sum(x[i, j] * s.mins for j, s in enumerate(S))
+        total = sum(s.mins for s in S)
+
+        def raise_to(cap, a):
+            return whole(-(-(cap + a) // 15) * 15 / 60)
+
+        if q.max is not None:
+            m.add(hours <= q.max + mo.give(Rule(
+                "max_hours", f"{q.id} works at most {_hrs(q.max)}", 10000, 10,
+                lambda a, q=q, at=at: (f"Let {q.id} work {nice(raise_to(q.max, a))}h instead of {_hrs(q.max)}",
+                                       [put(raw, at + "/max_hours", raise_to(q.max, a))])), total))
+        if q.week is not None:
+            for w in weeks:
+                m.add(sum(x[i, j] * s.mins for j, s in enumerate(S) if _week(s.start) == w) <= q.week + mo.give(Rule(
+                    "max_hours", f"{q.id} works at most {_hrs(q.week)} in the week of {w}", 10000, 10,
+                    lambda a, q=q, at=at: (
+                        f"Let {q.id} work {nice(raise_to(q.week, a))}h a week instead of {_hrs(q.week)}",
+                        [put(raw, at + "/max_hours_per_week", raise_to(q.week, a))])), total))
+        if q.min:
+            m.add(hours >= q.min - mo.give(Rule(
+                "min_hours", f"{q.id} is promised at least {_hrs(q.min)}", 8000, 10,
+                lambda a, q=q, at=at: (f"Give {q.id} {_hrs((q.min - a) // 15 * 15)} instead of the promised {_hrs(q.min)}",
+                                       [put(raw, at + "/min_hours", whole((q.min - a) // 15 * 15 / 60))])), q.min))
+        if p.per_day:
+            for d in dates:
+                js = [j for j, s in enumerate(S) if day_of(s.start) == d]
+                if len(js) > p.per_day:
+                    m.add(sum(x[i, j] for j in js) <= p.per_day + mo.give(Rule(
+                        "max_shifts_per_day", f"{q.id} works at most {plural(p.per_day, 'shift')} on {d}", 20000, 5000,
+                        lambda a: (f"Allow {p.per_day + a} shifts a day",
+                                   [put(raw, "/rules/max_shifts_per_day", p.per_day + a)])), len(js)))
+        if p.row and len(dates) > p.row:
+            on = {}
+            for d in dates:
+                on[d] = mo.flag("day")
+                for j, s in enumerate(S):
+                    if day_of(s.start) == d:
+                        m.add(on[d] >= x[i, j])
+            for d in dates:
+                run = [d + dt.timedelta(days=n) for n in range(p.row + 1)]
+                if all(r in on for r in run):
+                    m.add(sum(on[r] for r in run) <= p.row + mo.give(Rule(
+                        "max_days_in_row", f"{q.id} works at most {p.row} days in a row (from {d})", 50000, 0,
+                        lambda a: (f"Allow {p.row + 1} days in a row",
+                                   [put(raw, "/rules/max_days_in_row", p.row + 1)])), 1))
+    for k, i, j in p.fixed:
+        m.add(x[i, j] >= 1 - mo.give(Rule(
+            "fixed", f"{P[i].id} is already promised {S[j].id}", 25000, 0,
+            lambda a, k=k, i=i, j=j: (f"Take {P[i].id} off {S[j].id}", [drop(f"/fixed/{k}")])), 1))
+    for k, g in p.groups["together"]:
+        for a, b in zip(g, g[1:]):
+            bad = []
+            for j in range(len(S)):
+                d = mo.flag("diff")
+                m.add(d >= x[a, j] - x[b, j])
+                m.add(d >= x[b, j] - x[a, j])
+                bad.append(d)
+            m.add(sum(bad) <= mo.give(Rule(
+                "together", f"{P[a].id} and {P[b].id} only work together", 20000, 2000,
+                lambda _, k=k, g=g: (f"Let {join(P[n].id for n in g)} work separately", [drop(f"/together/{k}")])), len(S)))
+    for k, g in p.groups["apart"]:
+        for j in range(len(S)):
+            m.add(sum(x[i, j] for i in g) <= 1 + mo.give(Rule(
+                "apart", f"{join(P[n].id for n in g)} never share a shift ({S[j].id})", 20000, 2000,
+                lambda _, k=k, g=g: (f"Let {join(P[n].id for n in g)} share a shift", [drop(f"/apart/{k}")])), len(g)))
+
+    goals = {}
+    wish = [x[i, j] for i, q in enumerate(P) for j in q.likes]
+    dread = [x[i, j] for i, q in enumerate(P) for j in q.dislikes]
+    if wish or dread:
+        goals["requests"] = (sum(wish) - sum(dread), "max")
+    if len(P) > 1:
+        worst, devs = mo.num(0, 10**7), []
+        for i, (q, t) in enumerate(zip(P, _targets(p))):
+            d = mo.num(0, 10**7)
+            h = sum(x[i, j] * s.mins for j, s in enumerate(S))
+            m.add(d >= h - t)
+            m.add(d >= t - h)
+            m.add(worst >= d)
+            devs.append(d)
+        goals["fair"] = (worst * len(P) + sum(devs), "min")
+    if any(q.rate for q in P):
+        goals["cost"] = (sum(x[i, j] * round(q.rate * s.mins * 100 / 60) for i, q in enumerate(P)
+                             for j, s in enumerate(S)), "min")
+
+    def distance(prev):
+        was = {(p.who[n], p.by_id[s]) for s, names in prev["assignments"].items() if s in p.by_id
+               for n in names if n in p.who}
+        return sum((1 - v) if k in was else v for k, v in x.items()) if was else None
+
+    return Built(x, goals, distance)
+
+
+def extract(value, b: Built, p: NS) -> dict:
+    return {"assignments": {s.id: [q.id for i, q in enumerate(p.people) if value(b.vars[i, j])]
+                            for j, s in enumerate(p.shifts)}}
+
+
+PLAN = F("obj", fields={"assignments": F("map", "shift id -> people", req=True, of=F("list", of=F("str")))})
+
+
+def check(p: NS, plan: dict) -> tuple[list[dict], dict]:
+    """Re-derive every rule from the problem text. Deliberately shares no code with build()."""
+    bad: list[dict] = []
+
+    def no(rule, text):
+        bad.append({"rule": rule, "text": text})
+
+    on: dict[str, list[NS]] = {q.id: [] for q in p.people}
+    got = plan["assignments"]
+    for sid in got:
+        if sid not in p.by_id:
+            no("unknown", f"plan mentions shift {sid!r}, which is not in the problem")
+    for s in p.shifts:
+        names = got.get(s.id, [])
+        if len(set(names)) != len(names):
+            no("overlap", f"{s.id} lists someone twice")
+        names = list(dict.fromkeys(names))
+        for n in names:
+            if n in on:
+                on[n].append(s)
+            else:
+                no("unknown", f"{s.id} has {n!r}, who is not in the problem")
+        real = [n for n in names if n in on]
+        if len(real) < s.need:
+            no("need", f"{s.id} has {len(real)} of the {s.need} people it needs")
+        if len(real) > s.cap:
+            no("need", f"{s.id} has {len(real)} people, more than {s.cap}")
+        for k, n in s.skills.items():
+            have = sum(k in p.people[p.who[r]].skills for r in real)
+            if have < n:
+                no("skill", f"{s.id} has {have} with {k}, needs {n}")
+        for _, g in p.groups["apart"]:
+            both = [p.people[i].id for i in g if p.people[i].id in real]
+            if len(both) > 1:
+                no("apart", f"{join(both)} share {s.id}")
+        for _, g in p.groups["together"]:
+            here = [p.people[i].id for i in g if p.people[i].id in real]
+            if here and len(here) < len(g):
+                no("together", f"{join(here)} on {s.id} without the rest of the group")
+    for _, i, j in p.fixed:
+        if p.people[i].id not in got.get(p.shifts[j].id, []):
+            no("fixed", f"{p.people[i].id} was promised {p.shifts[j].id}")
+    hours, honoured, avoided, cost, tight_rest = {}, 0, 0, 0.0, []
+    for q in p.people:
+        mine = sorted(on[q.id], key=lambda s: s.start)
+        index = {p.by_id[s.id] for s in mine}
+        t = sum(s.mins for s in mine)
+        hours[q.id] = whole(t / 60)
+        cost += t / 60 * q.rate
+        honoured += len(index & set(q.likes))
+        avoided += len(index & set(q.dislikes))
+        for _, e, js in q.off:
+            for j in js:
+                if j in index:
+                    no("unavailable", f"{q.id} works {p.shifts[j].id} but is unavailable ({_say(e)})")
+        for a, b in zip(mine, mine[1:]):
+            if b.start < a.end:
+                no("overlap", f"{q.id} works {a.id} and {b.id}, which overlap")
+            elif b.start - a.end < p.rest:
+                no("rest", f"{q.id} has {_hrs(b.start - a.end)} rest between {a.id} and {b.id}")
+            elif not p.rest and b.start - a.end < 600:
+                tight_rest.append(f"{q.id} gets {_hrs(b.start - a.end)} between {a.id} and {b.id}")
+        if q.max is not None and t > q.max:
+            no("max_hours", f"{q.id} works {_hrs(t)}, over {_hrs(q.max)}")
+        if q.min and t < q.min:
+            no("min_hours", f"{q.id} works {_hrs(t)}, under the promised {_hrs(q.min)}")
+        per_week: dict = {}
+        per_day: dict = {}
+        for s in mine:
+            per_week[_week(s.start)] = per_week.get(_week(s.start), 0) + s.mins
+            per_day[day_of(s.start)] = per_day.get(day_of(s.start), 0) + 1
+        if q.week is not None:
+            for w, v in per_week.items():
+                if v > q.week:
+                    no("max_hours", f"{q.id} works {_hrs(v)} in the week of {w}, over {_hrs(q.week)}")
+        if p.per_day:
+            for d, v in per_day.items():
+                if v > p.per_day:
+                    no("max_shifts_per_day", f"{q.id} works {v} shifts on {d}")
+        if p.row:
+            streak, prev = 0, None
+            for d in sorted(per_day):
+                streak = streak + 1 if prev and (d - prev).days == 1 else 1
+                if streak == p.row + 1:
+                    no("max_days_in_row", f"{q.id} works more than {p.row} days in a row, reached on {d}")
+                prev = d
+    info = {"hours": hours}
+    if any(q.likes for q in p.people):
+        info["preferred_shifts_given"] = honoured
+    if any(q.dislikes for q in p.people):
+        info["avoided_shifts_given"] = avoided
+    if any(q.rate for q in p.people):
+        info["cost"] = round(cost, 2)
+    notes = []
+    if tight_rest and not bad:
+        notes.append("min_rest_hours is not set and " + tight_rest[0]
+                     + (f" ({len(tight_rest) - 1} more like it)" if len(tight_rest) > 1 else "")
+                     + ". Set rules.min_rest_hours if that matters.")
+    return bad, {"info": info, "notes": notes}
+
+
+def changes(p: NS, old: dict, new: dict) -> list[dict]:
+    out = []
+    for s in p.shifts:
+        a, b = set(old["assignments"].get(s.id, [])), set(new["assignments"].get(s.id, []))
+        if a != b:
+            out.append({"shift": s.id, "off": sorted(a - b), "on": sorted(b - a)})
+    return out
+
+
+def table(p: NS, plan: dict) -> list[str]:
+    w = max([len(s.id) for s in p.shifts] + [5])
+    return [f"{s.id:<{w}}  {show_time(s.start, 'date').replace('T', ' ')} to {show_time(s.end, 'date')[11:]}  "
+            + (", ".join(plan["assignments"].get(s.id, [])) or "-") for s in p.shifts]
+
+
+def headline(p: NS) -> list[str]:
+    """Shortfalls that show up in plain arithmetic."""
+    out = []
+    weeks = len({_week(s.start) for s in p.shifts}) or 1
+
+    def can(q, js):
+        """Most minutes q could give to these shifts, ignoring clashes."""
+        off = {j for _, _, hit in q.off for j in hit}
+        caps = [sum(p.shifts[j].mins for j in js if j not in off)]
+        caps += [q.max] if q.max is not None else []
+        caps += [q.week * weeks] if q.week is not None else []
+        return min(caps)
+
+    every = range(len(p.shifts))
+    need, have = sum(s.need * s.mins for s in p.shifts), sum(can(q, every) for q in p.people)
+    if need > have:
+        out.append(f"The shifts need {_hrs(need)} of work and these people can give at most {_hrs(have)}")
+    for k in sorted({k for s in p.shifts for k in s.skills}):
+        js = [j for j in every if p.shifts[j].skills.get(k)]
+        need = sum(p.shifts[j].skills[k] * p.shifts[j].mins for j in js)
+        have = sum(can(q, js) for q in p.people if k in q.skills)
+        if need > have:
+            out.append(f"Shifts need {_hrs(need)} from people with {k}, who can give at most {_hrs(have)}")
+    return out

@@ -1,0 +1,59 @@
+{
+  "kind": "select",
+  "limits": {
+    "usd": 10000,
+    "hours": 60
+  },
+  "options": [
+    {
+      "id": "new landing page",
+      "value": 8,
+      "uses": {
+        "usd": 3000,
+        "hours": 25
+      }
+    },
+    {
+      "id": "email series",
+      "value": 5,
+      "uses": {
+        "usd": 500,
+        "hours": 15
+      },
+      "group": "email"
+    },
+    {
+      "id": "win-back email",
+      "value": 4,
+      "uses": {
+        "usd": 400,
+        "hours": 8
+      },
+      "group": "email"
+    },
+    {
+      "id": "trade show",
+      "value": 9,
+      "uses": {
+        "usd": 7500,
+        "hours": 30
+      }
+    },
+    {
+      "id": "retargeting ads",
+      "value": 6,
+      "uses": {
+        "usd": 4000,
+        "hours": 5
+      },
+      "requires": [
+        "new landing page"
+      ]
+    }
+  ],
+  "groups": {
+    "email": {
+      "max": 1
+    }
+  }
+}

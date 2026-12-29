@@ -1,0 +1,61 @@
+"""The same three verbs over MCP. Kept small so it costs little context."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal
+
+from . import __version__, engine
+from .guide import guide, kinds_text
+from .kinds import KINDS
+from .spec import InputError
+
+INTRO = """Finds plans that satisfy every rule: staff rosters, delivery routes, task schedules, \
+seating and team assignments, budget picks. Use it instead of working such plans out by reasoning. \
+Call planning_guide for a kind first; it lists the fields. If a plan is impossible, solve_plan says \
+which rules collide and offers fixes that were tested and work."""
+
+
+def _safe(fn, *args, **kw) -> dict:
+    try:
+        return fn(*args, **kw)
+    except InputError as e:
+        return {"status": "bad_input", "errors": e.errors, "help": "call planning_guide(kind) for every field"}
+
+
+def build():
+    try:
+        from mcp.server.mcpserver import MCPServer
+    except ImportError as e:
+        raise SystemExit("feasibly mcp needs the MCP SDK, version 2 or later: pip install 'feasibly[mcp]'") from e
+    from mcp.types import ToolAnnotations
+
+    app = MCPServer("feasibly", instructions=INTRO, version=__version__, log_level="WARNING")
+    pure = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
+
+    @app.tool(annotations=pure)
+    def planning_guide(kind: Literal["roster", "route", "schedule", "assign", "select"] | None = None) -> str:
+        """Fields and a worked example for one kind of plan. Leave kind out to see what each is for."""
+        return guide(kind) if kind else kinds_text()
+
+    @app.tool(annotations=pure)
+    def solve_plan(
+        problem: Annotated[dict[str, Any], "the problem, as planning_guide describes it"],
+        keep: Annotated[dict[str, Any] | None, "an earlier plan or result; the new plan changes as little as possible"] = None,
+        time_limit: Annotated[float, "seconds to search"] = 10,
+    ) -> dict[str, Any]:
+        """Find the best plan that satisfies every rule, or say which rules collide and which tested fixes work."""
+        return _safe(engine.solve, problem, keep=keep, time_limit=max(0.5, min(time_limit, 300)))
+
+    @app.tool(annotations=pure)
+    def check_plan(problem: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
+        """Test any plan, yours or a person's, against every rule. Lists each violation in plain words."""
+        return _safe(engine.check, problem, plan)
+
+    return app
+
+
+def serve() -> None:
+    build().run("stdio")
+
+
+assert set(KINDS) == {"roster", "route", "schedule", "assign", "select"}

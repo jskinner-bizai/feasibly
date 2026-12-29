@@ -1,0 +1,73 @@
+{
+  "kind": "route",
+  "depot": {
+    "lat": 42.4606,
+    "lng": -83.1346
+  },
+  "vehicles": [
+    {
+      "id": "van1",
+      "start": "08:00",
+      "end": "13:00",
+      "capacity": 12
+    },
+    {
+      "id": "van2",
+      "start": "09:00",
+      "end": "14:00",
+      "capacity": 8,
+      "skills": [
+        "fridge"
+      ]
+    }
+  ],
+  "stops": [
+    {
+      "id": "Oak Park",
+      "lat": 42.4595,
+      "lng": -83.1827,
+      "minutes": 10,
+      "size": 4,
+      "window": [
+        "08:30",
+        "10:00"
+      ]
+    },
+    {
+      "id": "Royal Oak",
+      "lat": 42.4895,
+      "lng": -83.1446,
+      "minutes": 10,
+      "size": 3
+    },
+    {
+      "id": "Hamtramck",
+      "lat": 42.3928,
+      "lng": -83.0496,
+      "minutes": 15,
+      "size": 5,
+      "skills": [
+        "fridge"
+      ]
+    },
+    {
+      "id": "Corktown",
+      "lat": 42.331,
+      "lng": -83.066,
+      "minutes": 10,
+      "size": 4,
+      "window": [
+        "10:00",
+        "12:00"
+      ]
+    },
+    {
+      "id": "Warren",
+      "lat": 42.5145,
+      "lng": -83.0147,
+      "minutes": 10,
+      "size": 3,
+      "optional": true
+    }
+  ]
+}

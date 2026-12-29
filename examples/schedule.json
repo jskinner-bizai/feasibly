@@ -1,0 +1,83 @@
+{
+  "kind": "schedule",
+  "start": "06:00",
+  "deadline": "10:00",
+  "resources": [
+    {
+      "id": "oven",
+      "capacity": 2,
+      "blocked": [
+        [
+          "07:00",
+          "07:15"
+        ]
+      ]
+    },
+    {
+      "id": "Mia"
+    },
+    {
+      "id": "Lou"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "mix bread",
+      "minutes": 30,
+      "one_of": [
+        "Mia",
+        "Lou"
+      ]
+    },
+    {
+      "id": "proof bread",
+      "minutes": 60,
+      "after": [
+        "mix bread"
+      ]
+    },
+    {
+      "id": "bake bread",
+      "minutes": 45,
+      "uses": [
+        "oven"
+      ],
+      "after": [
+        {
+          "task": "proof bread",
+          "max_gap": 20
+        }
+      ]
+    },
+    {
+      "id": "mix cookies",
+      "minutes": 20,
+      "one_of": [
+        "Mia",
+        "Lou"
+      ]
+    },
+    {
+      "id": "bake cookies",
+      "minutes": 25,
+      "uses": [
+        "oven"
+      ],
+      "after": [
+        "mix cookies"
+      ]
+    },
+    {
+      "id": "pack",
+      "minutes": 20,
+      "one_of": [
+        "Mia"
+      ],
+      "after": [
+        "bake bread",
+        "bake cookies"
+      ],
+      "deadline": "09:30"
+    }
+  ]
+}

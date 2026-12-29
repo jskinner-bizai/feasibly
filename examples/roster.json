@@ -1,0 +1,67 @@
+{
+  "kind": "roster",
+  "shifts": [
+    {
+      "id": "open",
+      "start": "07:00",
+      "end": "15:00",
+      "dates": "2027-01-04/2027-01-10",
+      "need": 1,
+      "skills": {
+        "keys": 1
+      }
+    },
+    {
+      "id": "close",
+      "start": "14:00",
+      "end": "22:00",
+      "dates": "2027-01-04/2027-01-10",
+      "need": 1,
+      "overrides": {
+        "2027-01-09": {
+          "need": 2
+        }
+      }
+    }
+  ],
+  "people": [
+    {
+      "id": "Ana",
+      "skills": [
+        "keys"
+      ],
+      "max_hours": 40,
+      "unavailable": [
+        "sun"
+      ],
+      "prefers": [
+        "open"
+      ]
+    },
+    {
+      "id": "Ben",
+      "skills": [
+        "keys"
+      ],
+      "max_hours": 40,
+      "unavailable": [
+        "2027-01-06"
+      ]
+    },
+    {
+      "id": "Cal",
+      "max_hours": 32,
+      "avoids": [
+        "sat"
+      ]
+    },
+    {
+      "id": "Dee",
+      "max_hours": 24
+    }
+  ],
+  "rules": {
+    "min_rest_hours": 11,
+    "max_days_in_row": 5
+  }
+}

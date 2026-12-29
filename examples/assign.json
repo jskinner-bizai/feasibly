@@ -1,0 +1,54 @@
+{
+  "kind": "assign",
+  "groups": [
+    {
+      "id": "Table 1",
+      "capacity": 4
+    },
+    {
+      "id": "Table 2",
+      "capacity": 4
+    }
+  ],
+  "items": [
+    {
+      "id": "Tom",
+      "scores": {
+        "Table 1": 5
+      }
+    },
+    {
+      "id": "Ana"
+    },
+    {
+      "id": "Raj",
+      "not": [
+        "Table 2"
+      ]
+    },
+    {
+      "id": "Lee"
+    },
+    {
+      "id": "Kim"
+    },
+    {
+      "id": "Zoe",
+      "scores": {
+        "Table 2": 3
+      }
+    }
+  ],
+  "together": [
+    [
+      "Tom",
+      "Ana"
+    ]
+  ],
+  "apart": [
+    [
+      "Raj",
+      "Lee"
+    ]
+  ]
+}
