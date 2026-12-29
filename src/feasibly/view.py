@@ -85,7 +85,8 @@ def _labels(names, homes, legs, width: float):
 def _route(p, plan) -> str:
     out = []
     rows = [(p.vid[v], r) for v, r in plan["routes"].items() if v in p.vid]
-    days = {x["start"][:10] for _, r in rows for x in r} if p.style == "date" else set()
+    days = {x["start"][:10] for _, r in rows for x in r} | {show_time(p.V[k].start, p.style)[:10] for k, r in rows if r}
+    days = days if p.style == "date" else set()
     when = lambda x: x["start"][5:].replace("T", " ") if len(days) > 1 else x["start"][-5:]  # noqa: E731
     coords = p.estimated is not None
     if coords and (p.S or p.V):

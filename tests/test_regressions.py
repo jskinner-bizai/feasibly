@@ -1,7 +1,10 @@
 """Bugs found in review before the first release. Each of these once gave a wrong answer or a crash."""
 
+import itertools
 import json
 import math
+import random
+from fractions import Fraction
 
 import pytest
 
@@ -308,3 +311,125 @@ def test_patches_only_do_what_they_say():
 
 def test_broken_text_is_reported():
     refused(json.loads('{"kind": "select", "options": [{"id": "\\ud800", "value": 1}]}'), "broken Unicode")
+
+
+# Found by the second review
+
+def test_two_large_budgets_are_weighed_exactly():
+    p = select({"x": 400000, "y": 300000}, {"uses": {"x": 200000, "y": 260000}}, {"uses": {"x": 399000, "y": 140000}},
+               pick={"min": 1, "max": 1}, goal=["spend"])
+    assert solve(p)["plan"]["picked"] == ["a"]
+    p["limits"] = {"x": 400000.000001, "y": 300000.000001}
+    assert solve(p)["plan"]["picked"] == ["a"]
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_two_budgets_match_brute_force(seed):
+    r = random.Random(seed)
+    unit = r.choice([1, 1000, 0.01, 0.000001])
+    n = r.randint(2, 6)
+    uses = [{d: Fraction(str(unit)) * r.randint(0, r.choice([9, 99_999])) for d in "xy"} for _ in range(n)]
+    total = {d: sum(u[d] for u in uses) for d in "xy"}
+    limits = {d: total[d] * Fraction(3, 4) // Fraction(str(unit)) * Fraction(str(unit)) for d in "xy"}
+    k = r.randint(1, n - 1)
+
+    def cost(some):
+        return sum(sum(uses[i][d] for i in some) / total[d] for d in "xy" if total[d])
+
+    fine = [cost(c) for size in range(k, n + 1) for c in itertools.combinations(range(n), size)
+            if all(sum(uses[i][d] for i in c) <= limits[d] for d in "xy")]
+    got = solve(select({d: float(v) for d, v in limits.items()}, *[{"uses": {d: float(v) for d, v in u.items()}} for u in uses],
+                       pick={"min": k}, goal=["spend"]), explain=False)
+    if not fine:
+        assert got["status"] == "infeasible"
+    elif any(total.values()):
+        best = cost(["abcdef".index(o) for o in got["plan"]["picked"]])
+        assert best == min(fine) or got["status"] == "feasible"
+
+
+def test_a_goal_too_fine_to_prove_says_so():
+    big = [{"uses": {d: 100_003 + 7 * i + 11 * j for j, d in enumerate("uvwxyz")}} for i in range(3)]
+    r = solve(select(dict.fromkeys("uvwxyz", 400_000), *big, pick={"min": 1}, goal=["spend"]))
+    assert r["status"] == "feasible" and r["goals"] == [{"goal": "spend", "proven": False}]
+
+
+def test_rates_that_would_overflow_are_refused():
+    long = {"id": "s", "start": "2027-01-11T00:00", "end": "2027-01-21T10:00"}
+    refused(roster([long], [{"id": "dear", "rate": 999999999}, {"id": "cheap", "rate": 0.000001}], goal=["cost"]), "too large and too precise")
+    r = solve(roster([long], [{"id": "dear", "rate": 900}, {"id": "cheap", "rate": 0.01}], goal=["cost"]))
+    assert r["plan"]["assignments"]["s"] == ["cheap"]
+
+
+def test_only_plain_dates_are_dates():
+    day = {"id": "a", "start": "08:00", "end": "10:00", "dates": ["2027-01-11"]}
+    refused(roster([{**day, "overrides": {"2027-W02-1": {"need": 2}}}], [{"id": "P"}]), "2027-W02-1")
+    refused(roster([{**day, "dates": ["9999-12-31"]}], [{"id": "P"}]), "1970 to 2199")
+
+
+def test_moving_a_late_plan_forward_is_a_change():
+    r = solve(schedule({}), keep={"tasks": {"a": {"start": "15:00"}}})
+    assert r["plan"]["tasks"]["a"]["start"] == "15:00" and r["changes"] == []
+
+
+def test_one_moved_task_beats_two():
+    p = {"kind": "schedule", "start": "09:00", "deadline": "09:12",
+         "tasks": [{"id": "A", "minutes": 2, "one_of": ["x", "y"]}, {"id": "B", "minutes": 1, "uses": ["x"]}],
+         "resources": [{"id": "x", "blocked": [["09:00", "09:01"], ["09:04", "09:12"]]}, {"id": "y", "blocked": [["09:00", "09:10"]]}]}
+    r = solve(p, keep={"tasks": {"A": {"start": "09:00", "on": ["x"]}, "B": {"start": "09:02", "on": ["x"]}}})
+    assert r["status"] == "optimal" and [c["task"] for c in r["changes"]] == ["A"]
+
+
+def test_checker_and_solver_agree_on_the_last_minute():
+    p = schedule({"minutes": 10}, start="99:50")
+    assert solve(p)["status"] == "infeasible"
+    assert not check(p, {"tasks": {"a": {"start": "99:50"}}})["valid"]
+    p = schedule({"minutes": 9}, start="99:50")
+    assert check(p, solve(p)["plan"])["valid"]
+
+
+@pytest.mark.parametrize("problem", [
+    schedule({"minutes": 9}, start="99:50", deadline="99:58", may_bend=["deadline"]),
+    schedule({"deadline": "05:00"}, start="60:00", may_bend=["start"]),
+    route({"minutes": 9, "window": ["99:50", "99:50"]}, {"start": "99:50", "end": "99:58"}, may_bend=["shift"]),
+    route({"minutes": 5, "window": ["40:00", "40:00"]}, {"end": "10:00"}, may_bend=["shift"]),
+    roster([{"id": "s", "start": "2027-01-01T09:00", "end": "2027-01-01T10:00"},
+            {"id": "t", "start": "2027-01-01T10:01", "end": "2027-01-01T11:00"}], [{"id": "A"}], rules={"min_rest_hours": 1}, may_bend=["rest"]),
+    roster([{"id": "s", "dates": "2027-01-01/2027-01-09", "start": "08:00", "end": "10:00"}], [{"id": "P"}],
+           rules={"max_days_in_row": 1}, may_bend=["max_days_in_row"]),
+    select({"²": 0}, {"must": True, "uses": {"²": 1}}),
+])
+def test_repairs_at_the_edges_work(problem):
+    works(problem)
+
+
+def test_an_empty_roster_is_still_a_roster_to_keep():
+    p = roster([{"id": "x", "start": "09:00", "end": "10:00", "dates": ["2027-01-11"], "need": 0, "max": 1}], [{"id": "A", "prefers": ["x"]}])
+    r = solve(p, keep={"assignments": {}})
+    assert r["plan"]["assignments"] == {"x@2027-01-11": []} and r["changes"] == []
+
+
+def test_every_dropped_piece_is_listed():
+    assert solve(schedule({}), keep={"tasks": {"old": {"start": "09:00"}}})["changes"][-1]["task"] == "old"
+    p = {"kind": "assign", "groups": [{"id": "g"}], "items": [{"id": "i"}]}
+    assert any(c["item"] == "old" for c in solve(p, keep={"assignments": {"old": "g"}})["changes"])
+
+
+def test_a_shift_named_like_a_weekday_is_not_guessed():
+    p = roster([{"id": "mon", "dates": ["2027-01-10"], "start": "08:00", "end": "10:00"}], [{"id": "P", "unavailable": ["mon"]}])
+    refused(p, "both a weekday and a shift")
+
+
+def test_empty_names_are_refused():
+    refused({"kind": "assign", "groups": [{"id": "g", "capacity": {"": 1}}], "items": [{"id": "i", "size": 100}]}, "empty name")
+    refused(select({}, {"id": " "}), "is empty")
+
+
+def test_strange_patch_positions_are_refused():
+    for at in ("00", "²", "9" * 4400):
+        with pytest.raises(PatchError):
+            apply_patch({"list": [1]}, [{"op": "remove", "path": f"/list/{at}"}])
+
+
+def test_a_route_past_midnight_shows_its_date():
+    p = route({"window": ["2027-04-11T00:30", "2027-04-11T00:35"], "minutes": 5}, {"start": "2027-04-10T23:00", "end": "2027-04-11T01:00"})
+    assert "04-11 00:30" in page(p, solve(p))

@@ -1,6 +1,7 @@
 """The command line, the MCP server and the HTML view, used the way a caller would."""
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -220,3 +221,36 @@ def test_http_only_answers_known_hosts(monkeypatch):
 
     assert list(codes([])) == [200, 200, 421, 403, 421]
     assert list(codes(["plans.example.com"])) == [200, 200, 421, 403, 200]
+
+
+def test_digits_are_not_lost_on_the_way_in():
+    for limit, use in ((1, "1.00000000000000001"), (0, "1e-400")):
+        text = '{"kind": "select", "limits": {"x": %s}, "options": [{"id": "a", "must": true, "uses": {"x": %s}}]}' % (limit, use)
+        code, out, _ = cli("solve", "-", stdin=text)
+        assert code == 2 and "decimal places" in out
+
+
+def test_names_survive_an_old_console(tmp_path):
+    f = tmp_path / "p.json"
+    f.write_text('{"kind": "select", "options": [{"id": "東京", "value": 1}]}', encoding="utf-8")
+    r = subprocess.run([sys.executable, "-m", "feasibly", "solve", str(f)], capture_output=True,
+                       env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"})
+    assert r.returncode == 0 and json.loads(r.stdout)["plan"]["picked"] == ["東京"]
+
+
+def test_a_broken_key_gets_a_plain_error():
+    code, out, _ = cli("solve", "-", stdin='{"kind": "select", "options": [{"id": "a"}], "\\ud800": 1}')
+    assert code == 2 and "broken Unicode" in out
+
+
+def test_the_previous_plan_is_never_overwritten_by_an_error(tmp_path):
+    keep, link = tmp_path / "LastPlan.json", tmp_path / "other.json"
+    keep.write_text('{"picked": []}')
+    try:
+        os.link(keep, link)
+    except OSError:
+        pytest.skip("no hard links here")
+    names = [link] + ([tmp_path / "lastplan.json"] if (tmp_path / "lastplan.json").exists() else [])
+    for name in names:
+        assert cli("solve", "-", "--keep", str(keep), "-o", str(name), stdin='{"kind": "nope"}')[0] == 2
+        assert keep.read_text() == '{"picked": []}'

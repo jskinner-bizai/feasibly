@@ -260,7 +260,7 @@ def check(p: NS, plan: dict) -> tuple[list[dict], dict]:
 def changes(p: NS, old: dict, new: dict) -> list[dict]:
     a, b = old["assignments"], new["assignments"]
     gone = [{"item": i, "was": g, "now": "no longer in the problem"} for i, g in a.items() if i not in p.iid]
-    return (gone if len(gone) < len(a) else []) + [{"item": it.id, "was": a.get(it.id, "left out"), "now": b.get(it.id, "left out")}
+    return gone + [{"item": it.id, "was": a.get(it.id, "left out"), "now": b.get(it.id, "left out")}
             for it in p.I if a.get(it.id) != b.get(it.id)]
 
 

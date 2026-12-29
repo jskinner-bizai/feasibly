@@ -6,7 +6,7 @@ from types import SimpleNamespace as NS
 
 from ..model import Model, Rule
 from ..patch import drop, put
-from ..spec import LAST_CLOCK, F, Problems, dec, fits, parse_time, scale, show_time, up
+from ..spec import F, Problems, dec, fits, last_time, parse_time, scale, show_time, up
 from .base import Built, ids, join, known, plural, small_enough, top
 
 NAME = "schedule"
@@ -107,7 +107,7 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
                 errs.add(path, "a task cannot come after itself")
             elif known(a.get("task"), tid, path, "task", errs):
                 T[i].after.append((k, tid[a["task"]], a["gap"], a["max_gap"]))
-    fits([r.rate for r in R], "/resources", errs)
+    fits([r.rate * r.cap for r in R], "/resources", errs, times=max(1, sum(t.mins for t in T)))
     small_enough(len(T), 2000, "/tasks", f"{len(T)} tasks", errs)
     ring = _cycle(T)
     if ring:
@@ -137,15 +137,25 @@ def _cycle(T) -> list[str] | None:
     return None
 
 
+def _too_late(p: NS) -> str:
+    end = show_time(last_time(p.style), p.style)
+    return f"HH:MM times stop at {end}; use full dates for longer plans" if p.style == "clock" else f"dates stop at {end}"
+
+
 def build(mo: Model, p: NS) -> Built:
     m, raw = mo.m, p.raw
     show = lambda x: show_time(x, p.style)  # noqa: E731
     given = [x for t in p.T for x in (t.earliest, t.at, t.deadline) if x is not None]
+    if getattr(p, "keep", None):
+        # An earlier plan may sit later than anything the problem mentions. It has to stay reachable.
+        times = [parse_time(row["start"]) for t, row in p.keep["tasks"].items() if t in p.tid]
+        given += [x for style, x in times if style == p.style and x > p.t0]
     late = max([p.t0] + [b for r in p.R for _, _, b in r.blocks] + given)
     hi = late + sum(t.mins + max([g for _, _, g, _ in t.after], default=0) for t in p.T)
     lo = p.t0
+    last = last_time(p.style)
     if mo.relax:
-        lo = min([p.t0] + [t.at for t in p.T if t.at is not None]) - 1440
+        lo = min([p.t0] + [t.at for t in p.T if t.at is not None] + [t.deadline - t.mins for t in p.T if t.deadline is not None]) - 1440
         lo = max(0, lo) if p.style == "clock" else lo
     s = [mo.num(lo, hi, "s") for _ in p.T]
     e = [x + t.mins for x, t in zip(s, p.T)]
@@ -154,10 +164,10 @@ def build(mo: Model, p: NS) -> Built:
             f"Start at {show(p.t0 - a)} instead of {show(p.t0)}", [put(raw, "/start", show(p.t0 - a))])), p.t0 - lo)
         for x in s:
             m.add(x >= p.t0 - early)
-    if p.style == "clock" and hi > LAST_CLOCK:
-        over = mo.give(Rule("horizon", f"HH:MM times stop at {show(LAST_CLOCK)}; use full dates for longer plans", 90000), hi)
+    if hi > last:
+        over = mo.give(Rule("horizon", _too_late(p), 90000), hi)
         for x in e:
-            m.add(x <= LAST_CLOCK + over)
+            m.add(x <= last + over)
     pick = {(i, r): mo.flag("pick") for i, t in enumerate(p.T) for r in t.opts}
     span = hi - lo
     demand: dict[int, list] = {k: [] for k in range(len(p.R))}
@@ -177,8 +187,8 @@ def build(mo: Model, p: NS) -> Built:
         if t.deadline is not None:
             m.add(e[i] <= t.deadline + mo.give(Rule(
                 "deadline", f"{t.id} must finish by {show(t.deadline)}", 10000, 50, lambda a, t=t, at=at: (
-                    f"Let {t.id} finish at {show(t.deadline + a)} instead of {show(t.deadline)}",
-                    [put(raw, at + "/deadline", show(t.deadline + a))]), step=5), span))
+                    f"Let {t.id} finish at {show(min(last, t.deadline + a))} instead of {show(t.deadline)}",
+                    [put(raw, at + "/deadline", show(min(last, t.deadline + a)))]), step=5), span))
         if t.at is not None:
             off = mo.give(Rule("at", f"{t.id} must start at {show(t.at)}", 18000, 0, lambda _, t=t, at=at: (
                 f"Let {t.id} start at a time other than {show(t.at)}", [drop(at + "/at")])), span)
@@ -197,7 +207,8 @@ def build(mo: Model, p: NS) -> Built:
                         [put(raw, f"{at}/after/{k}/max_gap", most + a)]), step=5), span))
     if p.end is not None:
         slack = mo.give(Rule("deadline", f"everything must finish by {show(p.end)}", 10000, 50, lambda a: (
-            f"Finish at {show(p.end + a)} instead of {show(p.end)}", [put(raw, "/deadline", show(p.end + a))]), step=5), span)
+            f"Finish at {show(min(last, p.end + a))} instead of {show(p.end)}",
+            [put(raw, "/deadline", show(min(last, p.end + a)))]), step=5), span)
         for x in e:
             m.add(x <= p.end + slack)
     for k, r in enumerate(p.R):
@@ -242,10 +253,10 @@ def build(mo: Model, p: NS) -> Built:
             m.add(d >= s[i] - at[1])
             m.add(d >= at[1] - s[i])
             m.add(d == 0).only_enforce_if(~moved)
-            cost += [moved * big, d]
             for r in p.T[i].opts:
                 if p.R[r].id in (row.get("on") or []):
-                    cost.append((1 - pick[i, r]) * big)
+                    m.add_implication(~pick[i, r], moved)
+            cost += [moved * big, d]
         return sum(cost) if cost else None
 
     return Built(NS(s=s, pick=pick), goals, distance)
@@ -303,6 +314,8 @@ def check(p: NS, plan: dict) -> tuple[list[dict], dict]:
             no("missing", f"{t.id} is not scheduled")
             continue
         a, b = st[i], st[i] + t.mins
+        if b > last_time(p.style):
+            no("horizon", f"{t.id} ends too late: {_too_late(p)}")
         if a < p.t0:
             no("start", f"{t.id} starts at {show(a)}, before {show(p.t0)}")
         if p.end is not None and b > p.end:
@@ -349,9 +362,7 @@ def changes(p: NS, old: dict, new: dict) -> list[dict]:
         a, b = old["tasks"].get(t.id), new["tasks"].get(t.id)
         if a is None or b is None or a["start"] != b["start"] or (a.get("on") and set(a["on"]) != set(b["on"])):
             out.append({"task": t.id, "was": say(a), "now": say(b)})
-    if any(t in p.tid for t in old["tasks"]):
-        out += [{"task": t, "was": say(r), "now": "no longer in the problem"} for t, r in old["tasks"].items() if t not in p.tid]
-    return out
+    return out + [{"task": t, "was": say(r), "now": "no longer in the problem"} for t, r in old["tasks"].items() if t not in p.tid]
 
 
 def table(p: NS, plan: dict) -> list[str]:

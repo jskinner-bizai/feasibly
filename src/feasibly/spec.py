@@ -36,7 +36,7 @@ class Problems:
     items: list[dict] = field(default_factory=list)
 
     def add(self, path: str, message: str, hint: str | None = None) -> None:
-        e = {"path": path or "/", "message": message}
+        e = {"path": path.encode("utf-8", "replace").decode() or "/", "message": message.encode("utf-8", "replace").decode()}
         if hint:
             e["hint"] = hint
         self.items.append(e)
@@ -73,28 +73,36 @@ def unknown(word: Any, options) -> str | None:
     return "known: " + ", ".join(opts[:12]) if 0 < len(opts) <= 12 else None
 
 
-_TIME = re.compile(r"^(\d{1,2}):(\d{2})$")
-_ISO = re.compile(r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(:00)?$")
+_TIME = re.compile(r"([0-9]{1,2}):([0-9]{2})")
+_ISO = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})[T ]([0-9]{2}):([0-9]{2})(:00)?")
+_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _EPOCH = dt.datetime(2000, 1, 3)  # a Monday
 #: The latest time that can be written as HH:MM. 24:00 and up mean the next days.
 LAST_CLOCK = 99 * 60 + 59
+_FIRST_YEAR, _LAST_YEAR = 1970, 2199
+_LAST_DATE = int((dt.datetime(_LAST_YEAR, 12, 31, 23, 59) - _EPOCH).total_seconds() // 60)
+
+
+def last_time(style: str) -> int:
+    """The latest minute that can still be written down."""
+    return LAST_CLOCK if style == "clock" else _LAST_DATE
 
 
 def parse_time(v: Any) -> tuple[str, int] | None:
     """'HH:MM' gives ('clock', minutes). 'YYYY-MM-DDTHH:MM' gives ('date', minutes since a fixed Monday)."""
     if not isinstance(v, str):
         return None
-    m = _TIME.match(v)
+    m = _TIME.fullmatch(v)
     if m:
         h, mi = int(m[1]), int(m[2])
         return ("clock", h * 60 + mi) if mi < 60 else None
-    m = _ISO.match(v)
+    m = _ISO.fullmatch(v)
     if m:
         try:
             d = dt.datetime.fromisoformat(f"{m[1]}T{m[2]}:{m[3]}")
         except ValueError:
             return None
-        if not 1970 <= d.year < 2200:
+        if not _FIRST_YEAR <= d.year <= _LAST_YEAR:
             return None
         return "date", int((d - _EPOCH).total_seconds() // 60)
     return None
@@ -102,9 +110,10 @@ def parse_time(v: Any) -> tuple[str, int] | None:
 
 def parse_date(v: Any) -> dt.date | None:
     try:
-        return dt.date.fromisoformat(v) if isinstance(v, str) and len(v) == 10 else None
+        d = dt.date.fromisoformat(v) if isinstance(v, str) and _DATE.fullmatch(v) else None
     except ValueError:
         return None
+    return d if d and _FIRST_YEAR <= d.year <= _LAST_YEAR else None
 
 
 def show_time(minutes: int, style: str) -> str:
@@ -127,9 +136,23 @@ PLACES = 6
 _MOST = 10**12
 
 
+class Written(float):
+    """A number that remembers its digits, so 1.00000000000000001 is not quietly read as 1."""
+
+    text: str
+
+    def __new__(cls, text: str):
+        out = super().__new__(cls, text)
+        out.text = text
+        return out
+
+    def __reduce__(self):
+        return Written, (self.text,)
+
+
 def dec(v: float) -> Decimal:
     """The number as the caller wrote it: 0.1 is one tenth, not the nearest binary fraction."""
-    return Decimal(str(v)).normalize()
+    return Decimal(v.text if isinstance(v, Written) else str(v)).normalize()
 
 
 def places(v: float) -> int:
@@ -150,10 +173,13 @@ def total(values) -> float:
     return whole(float(sum((dec(v) for v in values), Decimal(0))))
 
 
-def fits(values, path: str, errs: Problems) -> None:
-    """Amounts that are added together have to stay exact inside the solver."""
+def fits(values, path: str, errs: Problems, times: int = 1) -> None:
+    """Amounts that are added together, each up to `times` over, have to stay exact inside the solver."""
     values = list(values)
-    if sum(abs(up(v, scale(values))) for v in values) > _MOST:
+    if any(places(v) > PLACES for v in values):
+        return  # already reported
+    f = scale(values)
+    if sum(abs(up(v, f)) for v in values) * times > (_MOST if times == 1 else 10**15):
         errs.add(path, "these numbers are too large and too precise to add up exactly", "use bigger units or fewer decimals")
 
 
@@ -187,7 +213,7 @@ def _type_ok(v: Any, t: str) -> bool:
 _WORDS = {
     "int": "a whole number", "num": "a number", "bool": "true or false", "str": "text",
     "time": "a time such as '09:30' or '2027-01-04T09:30' (local, no time zone)",
-    "date": "a date such as '2027-01-04'", "obj": "an object", "map": "an object", "list": "a list",
+    "date": f"a date such as '2027-01-04', from {_FIRST_YEAR} to {_LAST_YEAR}", "obj": "an object", "map": "an object", "list": "a list",
 }
 
 
@@ -219,7 +245,7 @@ def validate(v: Any, f: F, path: str, errs: Problems) -> Any:
             errs.add(path, f"is too large, the most is {most:,}")
             return 0
         if f.exact and places(v) > PLACES:
-            errs.add(path, f"has more than {PLACES} decimal places", f"round it, for example to {round(v, PLACES)}")
+            errs.add(path, f"has more than {PLACES} decimal places", f"round it, for example to {nice(round(float(v), PLACES))}")
     if f.t == "list":
         if f.size and len(v) != f.size:
             errs.add(path, f"expected exactly {f.size} entries, got {len(v)}")
@@ -227,6 +253,8 @@ def validate(v: Any, f: F, path: str, errs: Problems) -> Any:
     if f.t == "map":
         for k in v:
             validate(k, F("str"), path, errs)
+            if not k.strip():
+                errs.add(path, "has an entry with an empty name")
         return {k: validate(x, f.of, f"{path}/{esc(k)}", errs) if f.of else x for k, x in v.items()}
     if f.t == "obj" and f.fields is not None:
         out = {}

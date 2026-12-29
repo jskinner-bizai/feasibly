@@ -18,6 +18,8 @@ class Built:
     distance: Callable[[Any], Any] | None = None
     #: given some seconds, add hints for a good starting plan (optional)
     seed: Callable[[float], None] | None = None
+    #: goals whose numbers had to be rounded, so the best plan cannot be proven to the last digit
+    rough: frozenset = frozenset()
 
 
 def top(fields: dict[str, F], kind: str, goals: tuple, default_goal: list, bend: tuple, never: tuple) -> F:
@@ -41,6 +43,8 @@ def ids(items: list[dict], path: str, errs: Problems) -> dict[str, int]:
         k = it.get("id")
         if not isinstance(k, str):
             continue
+        if not k.strip():
+            errs.add(f"{path}/{i}/id", "is empty")
         if k in seen:
             errs.add(f"{path}/{i}/id", f"duplicate id {k!r} (also at {path}/{seen[k]})")
         else:

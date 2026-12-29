@@ -13,7 +13,7 @@ from .engine import check, solve
 from .guide import IMPOSSIBLE, guide, kinds_text
 from .kinds import KINDS
 from .patch import PatchError, apply_patch
-from .spec import InputError, to_schema, unknown
+from .spec import InputError, Written, to_schema, unknown
 
 OK, BAD_INPUT, NO_PLAN, NO_ANSWER, BROKEN_RULES = 0, 2, 3, 4, 5
 
@@ -56,11 +56,16 @@ def _load(path: str, what: str):
     except UnicodeDecodeError:
         raise Usage(f"{what}: {path!r} is not UTF-8 text") from None
     try:
-        return json.loads(text, object_pairs_hook=_once)
+        out = json.loads(text, object_pairs_hook=_once, parse_float=Written)
+        if "\\u" in text:
+            json.dumps(out, ensure_ascii=False).encode()
+        return out
     except json.JSONDecodeError as e:
         raise Usage(f"{what}: {path!r} is not valid JSON: {e.msg} at line {e.lineno}, column {e.colno}") from None
     except RecursionError:
         raise Usage(f"{what}: {path!r} is nested too deeply") from None
+    except UnicodeEncodeError:
+        raise Usage(f"{what}: {path!r} contains a broken Unicode character") from None
     except ValueError as e:
         raise Usage(f"{what}: {path!r} cannot be read: {str(e).split(';')[0]}") from None
 
@@ -85,7 +90,8 @@ def _save(path: str, text: str) -> None:
         try:
             with open(fd, "w", encoding="utf-8") as f:
                 f.write(text)
-            os.chmod(part, os.stat(path).st_mode & 0o777 if os.path.exists(path) else 0o666 & ~_umask())
+            if os.name == "posix":
+                os.chmod(part, os.stat(path).st_mode & 0o777 if os.path.exists(path) else 0o666 & ~_umask())
             os.replace(part, path)
         except BaseException:
             os.unlink(part)
@@ -100,9 +106,21 @@ def _umask() -> int:
     return now
 
 
-def dump(obj: dict) -> str:
-    """One top-level key per line: easy to skim, light on tokens."""
-    return "{" + ",\n ".join(f"{json.dumps(k)}: {json.dumps(v, ensure_ascii=False)}" for k, v in obj.items()) + "}"
+def _same_file(a: str, b: str) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def _utf8() -> bool:
+    return (getattr(sys.stdout, "encoding", None) or "").lower().replace("-", "") in ("utf8", "utf8sig")
+
+
+def dump(obj: dict, plain: bool | None = None) -> str:
+    """One top-level key per line: easy to skim, light on tokens. Escapes to ASCII where the output cannot carry more."""
+    plain = not _utf8() if plain is None else plain
+    return "{" + ",\n ".join(f"{json.dumps(k)}: {json.dumps(v, ensure_ascii=plain)}" for k, v in obj.items()) + "}"
 
 
 def _pretty(problem: dict, r: dict) -> str:
@@ -209,13 +227,13 @@ def _run(a: argparse.Namespace) -> int:
             fixed = apply_patch(problem, fix.get("patch") if isinstance(fix, dict) else None)
         except PatchError as e:
             raise Usage(f"--fix {a.fix} does not fit this problem: {e}") from None
-        print(json.dumps(fixed, indent=2, ensure_ascii=False))
+        print(json.dumps(fixed, indent=2, ensure_ascii=not _utf8()))
     elif a.cmd == "view":
         from .view import page
 
         html = page(_load(a.problem, "problem"), _load(a.plan, "plan"))
         if a.out == "-":
-            print(html)
+            print(html if _utf8() else html.encode("ascii", "xmlcharrefreplace").decode())
         else:
             _save(a.out, html)
             print(json.dumps({"wrote": a.out}))
@@ -234,13 +252,26 @@ def _run(a: argparse.Namespace) -> int:
         keep = _load(a.keep, "--keep") if a.keep else None
         r = solve(problem, keep=keep, time_limit=a.time, explain=not a.no_explain)
         if a.out:
-            _save(a.out, dump(r) + "\n")
+            _save(a.out, dump(r, plain=False) + "\n")
         print(_pretty(problem, r) if a.text or (sys.stdout.isatty() and not a.json) else dump(r))
         return {"infeasible": NO_PLAN, "unknown": NO_ANSWER}.get(r["status"], OK)
     return OK
 
 
+def _replace_old_answer(a: argparse.Namespace, err: dict) -> None:
+    """An old plan left in the output file would look like the answer. A file that is also an input stays as it is."""
+    if a.cmd != "solve" or not a.out or any(f and f != "-" and _same_file(f, a.out) for f in (a.problem, a.keep)):
+        return
+    try:
+        _save(a.out, dump(err, plain=False) + "\n")
+    except Usage as also:
+        if str(also) != err["errors"][0].get("message"):
+            err["errors"].append({"message": str(also)})
+
+
 def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
     ap = _parser()
     a = ap.parse_args(argv)
     if not a.cmd:
@@ -248,23 +279,16 @@ def main(argv: list[str] | None = None) -> int:
         return OK
     try:
         return _run(a)
-    except (InputError, Usage) as e:
+    except (InputError, Usage, RuntimeError) as e:
         err = {"status": "bad_input", "errors": [{"message": str(e)}]}
         if isinstance(e, InputError):
             err = {"status": "bad_input", "errors": e.errors, "help": "feasibly guide <kind> lists every field"}
-        reused = a.cmd == "solve" and a.out and any(f and f != "-" and os.path.abspath(f) == os.path.abspath(a.out)
-                                                    for f in (a.problem, a.keep))
-        if a.cmd == "solve" and a.out and not reused and not str(e).startswith("--out"):
-            try:
-                _save(a.out, dump(err) + "\n")  # an old plan left in the file would look like the answer
-            except Usage as also:
-                err["errors"].append({"message": str(also)})
+        elif isinstance(e, RuntimeError):
+            err = {"status": "error", "errors": [{"message": str(e)}],
+                   "help": "this is a bug in feasibly: please report it with the problem file"}
+        _replace_old_answer(a, err)
         print(dump(err))
-        return BAD_INPUT
-    except RuntimeError as e:
-        print(dump({"status": "error", "errors": [{"message": str(e)}],
-                    "help": "this is a bug in feasibly: please report it with the problem file"}))
-        return 1
+        return 1 if isinstance(e, RuntimeError) else BAD_INPUT
     except BrokenPipeError:
         sys.stderr.close()
         return OK
