@@ -145,9 +145,10 @@ def _explain(kind, p, problem: dict, seconds: float, workers: int) -> dict:
     mo = Model(relax=True)
     kind.build(mo, p)
     m, rules = mo.m, mo.rules
-    heads = kind.headline(p) if hasattr(kind, "headline") else []
-    why = _core(mo, end - seconds * 0.6)
-    out: dict = {"why": heads + ([] if heads and len(why) > 8 else why), "fixes": []}
+    # Plain arithmetic first, then the smaller clashes the solver finds. Long ones only restate the arithmetic.
+    heads = [[h] for h in (kind.headline(p) if hasattr(kind, "headline") else [])]
+    clashes = _clashes(mo, end - seconds * 0.6)
+    out: dict = {"why": heads[:8] + [c for c in clashes if not heads or len(c) <= 7], "fixes": []}
 
     bendable = [i for i, r in enumerate(rules) if r.kind in p.bend and r.fix]
     can = set(bendable)
@@ -236,30 +237,37 @@ def _works(problem: dict, ops: list[dict], seconds: float, workers: int) -> bool
     return r["status"] in ("optimal", "feasible")
 
 
-def _core(mo: Model, end: float) -> list[str]:
-    """A smallest set of rules that cannot all hold: remove any one and the rest fit together."""
+def _clashes(mo: Model, end: float) -> list[list[str]]:
+    """Up to three separate reasons nothing works. Each is minimal: drop any one rule and the rest fit together."""
     m, rules = mo.m, mo.rules
+    index = {t.index: i for i, t in enumerate(mo.tight)}
 
-    def clash(idx: list[int], cap: float):
+    def clash(idx: list[int], cap: float) -> list[int] | None:
+        """A subset of `idx` that cannot all hold, or None when they can (or time runs out)."""
         m.clear_assumptions()
         m.add_assumptions([mo.tight[i] for i in idx])
         status, s = run(m, cap, 1)
-        return (status, s)
+        if status != "infeasible":
+            return None
+        named = {index[v] for v in s.sufficient_assumptions_for_infeasibility() if v in index}
+        return [i for i in idx if i in named] or idx
 
-    index = {t.index: i for i, t in enumerate(mo.tight)}
-    status, s = clash(list(range(len(rules))), max(0.3, end - time.monotonic()))
-    core = [index[v] for v in s.sufficient_assumptions_for_infeasibility() if v in index] if status == "infeasible" else []
-    # Try to drop the most specific-sounding rules last, so what is left reads naturally.
-    n = 0
-    while n < len(core) and time.monotonic() < end:
-        rest = core[:n] + core[n + 1:]
-        status, s = clash(rest, max(0.1, min(1.0, end - time.monotonic())))
-        if status == "infeasible":
-            smaller = {index[v] for v in s.sufficient_assumptions_for_infeasibility() if v in index}
-            core = [i for i in rest if i in smaller] or rest
-            n = min(n, len(core))
-        else:
-            n += 1
+    found: list[list[str]] = []
+    pool = list(range(len(rules)))
+    while pool and len(found) < 3 and time.monotonic() < end:
+        core = clash(pool, max(0.3, end - time.monotonic()))
+        if core is None:
+            break
+        n = 0
+        while n < len(core) and time.monotonic() < end:
+            smaller = clash(core[:n] + core[n + 1:], max(0.1, min(1.0, end - time.monotonic())))
+            if smaller is None:
+                n += 1
+            else:
+                core = smaller
+                n = min(n, len(core))
+        says = list(dict.fromkeys(rules[i].text for i in sorted(core)))
+        found.append(says[:15] + ([f"and {len(says) - 15} more rules"] if len(says) > 15 else []))
+        pool = [i for i in pool if i not in set(core)]
     m.clear_assumptions()
-    says = list(dict.fromkeys(rules[i].text for i in sorted(core)))
-    return says[:15] + ([f"and {len(says) - 15} more rules"] if len(says) > 15 else [])
+    return found

@@ -50,7 +50,7 @@ EXAMPLE = {
 def prepare(raw: dict, c: dict, errs: Problems) -> NS:
     oid = ids(c["options"], "/options", errs)
     groups = {o["group"] for o in c["options"] if o["group"]}
-    O = []
+    opts = []
     for i, o in enumerate(c["options"]):
         at = f"/options/{i}"
         for d in o["uses"]:
@@ -61,23 +61,23 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
             links[f] = [(k, oid[n]) for k, n in enumerate(o[f]) if known(n, oid, f"{at}/{f}/{k}", "option", errs)]
             if any(j == i for _, j in links[f]):
                 errs.add(f"{at}/{f}", "an option cannot refer to itself")
-        O.append(NS(id=o["id"], i=i, value=o["value"], uses=o["uses"], group=o["group"], must=o["must"], **links))
+        opts.append(NS(id=o["id"], i=i, value=o["value"], uses=o["uses"], group=o["group"], must=o["must"], **links))
     for g, r in c["groups"].items():
         if g not in groups:
             errs.add(f"/groups/{esc(g)}", f"no option has the group {g!r}", unknown(g, groups))
     for path, r in [("/pick", c["pick"])] + [(f"/groups/{esc(g)}", r) for g, r in c["groups"].items()]:
         if r and r["min"] is not None and r["max"] is not None and r["max"] < r["min"]:
             errs.add(path, "max is below min")
-    return NS(raw=raw, O=O, oid=oid, limits=c["limits"], pick=c["pick"] or {"min": None, "max": None},
+    return NS(raw=raw, opts=opts, oid=oid, limits=c["limits"], pick=c["pick"] or {"min": None, "max": None},
               groups=c["groups"], goal=c["goal"], bend=c["may_bend"])
 
 
 def build(mo: Model, p: NS) -> Built:
-    m, raw, O = mo.m, p.raw, p.O
-    x = [mo.flag("x") for _ in O]
+    m, raw, opts = mo.m, p.raw, p.opts
+    x = [mo.flag("x") for _ in opts]
     spend = []
     for d, cap in p.limits.items():
-        z = [o.uses.get(d, 0) for o in O]
+        z = [o.uses.get(d, 0) for o in opts]
         f = _scale(z + [cap])
         total = sum(v * round(k * f) for v, k in zip(x, z))
         if sum(z):
@@ -95,27 +95,27 @@ def build(mo: Model, p: NS) -> Built:
             m.add(expr <= r["max"] + mo.give(Rule(rule, f"{name}: pick at most {r['max']}", 15000, 3000, lambda a: (
                 f"Allow {r['max'] + a} {name} instead of {r['max']}", [put(raw, path + "/max", r["max"] + a)])), n))
 
-    between(sum(x), p.pick, "pick", "options", "/pick", len(O))
+    between(sum(x), p.pick, "pick", "options", "/pick", len(opts))
     for g, r in p.groups.items():
-        rows = [x[i] for i, o in enumerate(O) if o.group == g]
+        rows = [x[i] for i, o in enumerate(opts) if o.group == g]
         between(sum(rows), r, "groups", g, f"/groups/{esc(g)}", len(rows))
-    for i, o in enumerate(O):
+    for i, o in enumerate(opts):
         at = f"/options/{o.i}"
         if o.must:
             m.add(x[i] >= 1 - mo.give(Rule("must", f"{o.id} has to be picked", 20000, 0, lambda _, o=o, at=at: (
                 f"Make {o.id} optional", [put(raw, at + "/must", False)])), 1))
         for k, j in o.requires:
-            m.add(x[i] <= x[j] + mo.give(Rule("requires", f"{o.id} only works with {O[j].id}", 60000, 0,
+            m.add(x[i] <= x[j] + mo.give(Rule("requires", f"{o.id} only works with {opts[j].id}", 60000, 0,
                                               lambda _, o=o, j=j, k=k, at=at: (
-                f"Pick {o.id} without {O[j].id}", [drop(f"{at}/requires/{k}")])), 1))
+                f"Pick {o.id} without {opts[j].id}", [drop(f"{at}/requires/{k}")])), 1))
         for k, j in o.excludes:
-            m.add(x[i] + x[j] <= 1 + mo.give(Rule("excludes", f"{o.id} cannot be combined with {O[j].id}", 22000, 0,
+            m.add(x[i] + x[j] <= 1 + mo.give(Rule("excludes", f"{o.id} cannot be combined with {opts[j].id}", 22000, 0,
                                                   lambda _, o=o, j=j, k=k, at=at: (
-                f"Allow {o.id} together with {O[j].id}", [drop(f"{at}/excludes/{k}")])), 1))
-    f = _scale([o.value for o in O])
+                f"Allow {o.id} together with {opts[j].id}", [drop(f"{at}/excludes/{k}")])), 1))
+    f = _scale([o.value for o in opts])
     goals = {"fewest": (sum(x), "min")}
-    if any(o.value for o in O):
-        goals["value"] = (sum(v * round(o.value * f) for v, o in zip(x, O)), "max")
+    if any(o.value for o in opts):
+        goals["value"] = (sum(v * round(o.value * f) for v, o in zip(x, opts)), "max")
     if spend:
         # Budgets have different units, so compare each as a share of everything on offer.
         goals["spend"] = (sum(e * max(1, round(10**6 / s)) for e, s in spend), "min")
@@ -128,7 +128,7 @@ def build(mo: Model, p: NS) -> Built:
 
 
 def extract(value, b: Built, p: NS) -> dict:
-    return {"picked": [o.id for v, o in zip(b.vars, p.O) if value(v)]}
+    return {"picked": [o.id for v, o in zip(b.vars, p.opts) if value(v)]}
 
 
 PLAN = F("obj", fields={"picked": F("list", req=True, of=F("str"))})
@@ -148,7 +148,7 @@ def check(p: NS, plan: dict) -> tuple[list[dict], dict]:
             no("unknown", f"{n} is picked twice")
         else:
             got.append(n)
-    mine = [p.O[p.oid[n]] for n in got]
+    mine = [p.opts[p.oid[n]] for n in got]
     used = {d: round(sum(o.uses.get(d, 0) for o in mine), 6) for d in p.limits}
     for d, z in used.items():
         if z > p.limits[d] + 1e-6:
@@ -163,16 +163,16 @@ def check(p: NS, plan: dict) -> tuple[list[dict], dict]:
     span(len(mine), p.pick, "pick", "options")
     for g, r in p.groups.items():
         span(sum(o.group == g for o in mine), r, "groups", g)
-    for o in p.O:
+    for o in p.opts:
         if o.must and o.id not in got:
             no("must", f"{o.id} has to be picked")
     for o in mine:
         for _, j in o.requires:
-            if p.O[j].id not in got:
-                no("requires", f"{o.id} needs {p.O[j].id}")
+            if p.opts[j].id not in got:
+                no("requires", f"{o.id} needs {p.opts[j].id}")
         for _, j in o.excludes:
-            if p.O[j].id in got:
-                no("excludes", f"{o.id} cannot be combined with {p.O[j].id}")
+            if p.opts[j].id in got:
+                no("excludes", f"{o.id} cannot be combined with {p.opts[j].id}")
     return bad, {"info": {"value": whole(sum(o.value for o in mine)), "used": {d: whole(z) for d, z in used.items()},
                           "left": {d: whole(p.limits[d] - z) for d, z in used.items()}}, "notes": []}
 
@@ -180,8 +180,8 @@ def check(p: NS, plan: dict) -> tuple[list[dict], dict]:
 def changes(p: NS, old: dict, new: dict) -> list[dict]:
     a, b = set(old["picked"]), set(new["picked"])
     return [{"option": n, "now": "picked" if n in b else "dropped"} for n in
-            [o.id for o in p.O if o.id in a ^ b] + sorted(a - b - set(p.oid))]
+            [o.id for o in p.opts if o.id in a ^ b] + sorted(a - b - set(p.oid))]
 
 
 def table(p: NS, plan: dict) -> list[str]:
-    return [f"{n}  (value {nice(p.O[p.oid[n]].value)})" for n in plan["picked"]] or ["nothing picked"]
+    return [f"{n}  (value {nice(p.opts[p.oid[n]].value)})" for n in plan["picked"]] or ["nothing picked"]

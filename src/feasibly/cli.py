@@ -20,7 +20,7 @@ Rosters, routes, schedules and other plans that hold up.
 
   feasibly kinds                         what it can plan
   feasibly guide roster                  every field for one kind, plus an example
-  feasibly solve problem.json            find the best plan
+  feasibly solve problem.json -o result.json         find the best plan
   feasibly solve problem.json --keep result.json     re-plan, changing as little as possible
   feasibly check problem.json plan.json  test a plan from anywhere, without solving
   feasibly apply problem.json result.json --fix 1    take a suggested fix, print the new problem
@@ -44,8 +44,10 @@ def _load(path: str, what: str):
                 raise Usage(f"{what}: nothing on standard input")
             text = sys.stdin.read()
         else:
-            with open(path, encoding="utf-8-sig") as f:
-                text = f.read()
+            with open(path, "rb") as f:
+                raw = f.read()
+            # Windows PowerShell's > writes UTF-16.
+            text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
     except OSError as e:
         raise Usage(f"{what}: cannot read {path!r}: {e.strerror}") from None
     except UnicodeDecodeError:
@@ -54,6 +56,14 @@ def _load(path: str, what: str):
         return json.loads(text)
     except json.JSONDecodeError as e:
         raise Usage(f"{what}: {path!r} is not valid JSON: {e.msg} at line {e.lineno}, column {e.colno}") from None
+
+
+def _save(path: str, text: str) -> None:
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+    except OSError as e:
+        raise Usage(f"--out: cannot write {path!r}: {e.strerror}") from None
 
 
 def dump(obj: dict) -> str:
@@ -77,7 +87,9 @@ def _pretty(problem: dict, r: dict) -> str:
                          if isinstance(v, dict) and not any(isinstance(x, dict) for x in v.values()) else str(v))
                          for k, v in r["info"].items() if k != "by_vehicle"]
     elif r["status"] == "infeasible":
-        lines += ["No plan can satisfy all of this. These rules collide:"] + [f"  - {w}" for w in r.get("why", [])]
+        lines += ["No plan can satisfy all of this."]
+        for group in r.get("why", []):
+            lines += [f"  - {group[0]}"] if len(group) == 1 else ["  - These rules cannot all hold:"] + [f"      {w}" for w in group]
         for n, f in enumerate(r.get("fixes", []), 1):
             lines += ["", f"Fix {n} (tested, works):"] + [f"  - {d}" for d in f["do"]]
     return "\n".join(lines + [""] * bool(r.get("notes")) + [f"Note: {n}" for n in r.get("notes", [])])
@@ -103,6 +115,7 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--keep", metavar="PLAN", help="an earlier plan or result; change as little of it as possible")
     s.add_argument("--time", type=float, default=10, metavar="SECONDS", help="search limit (default 10)")
     s.add_argument("--no-explain", action="store_true", help="skip why and fixes when there is no plan")
+    s.add_argument("-o", "--out", metavar="FILE", help="also write the JSON result to a file")
     fmt(s)
     s = cmd("check", "test a plan against every rule")
     s.add_argument("problem")
@@ -120,7 +133,9 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("problem")
     s.add_argument("plan")
     s.add_argument("-o", "--out", default="-", metavar="FILE")
-    cmd("mcp", "serve the same tools over MCP (needs: pip install 'feasibly[mcp]')")
+    s = cmd("mcp", "serve the same tools over MCP (needs: pip install 'feasibly[mcp]')")
+    s.add_argument("--http", metavar="HOST:PORT", help="serve over HTTP at /mcp instead of standard input. No login: put it "
+                   "behind your own proxy before opening it to the internet")
     return ap
 
 
@@ -138,7 +153,9 @@ def _run(a: argparse.Namespace) -> int:
     elif a.cmd == "mcp":
         from .mcp import serve
 
-        serve()
+        if a.http and not a.http.rpartition(":")[2].isdigit():
+            raise Usage("--http needs HOST:PORT, for example 127.0.0.1:8000")
+        serve(a.http)
     elif a.cmd == "apply":
         problem, r = _load(a.problem, "problem"), _load(a.result, "result")
         fixes = r.get("fixes") if isinstance(r, dict) else None
@@ -152,8 +169,7 @@ def _run(a: argparse.Namespace) -> int:
         if a.out == "-":
             print(html)
         else:
-            with open(a.out, "w", encoding="utf-8") as f:
-                f.write(html)
+            _save(a.out, html)
             print(json.dumps({"wrote": a.out}))
     elif a.cmd == "check":
         r = check(_load(a.problem, "problem"), _load(a.plan, "plan"))
@@ -169,6 +185,8 @@ def _run(a: argparse.Namespace) -> int:
         problem = _load(a.problem, "problem")
         keep = _load(a.keep, "--keep") if a.keep else None
         r = solve(problem, keep=keep, time_limit=a.time, explain=not a.no_explain)
+        if a.out:
+            _save(a.out, dump(r) + "\n")
         print(_pretty(problem, r) if a.text or (sys.stdout.isatty() and not a.json) else dump(r))
         return {"infeasible": NO_PLAN, "unknown": NO_ANSWER}.get(r["status"], OK)
     return OK

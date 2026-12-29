@@ -60,7 +60,7 @@ def test_rest_is_measured_end_to_start():
     assert solve({**p, "rules": {"min_rest_hours": 11}})["status"] == "optimal"
     r = solve({**p, "rules": {"min_rest_hours": 11.25}})
     assert r["status"] == "infeasible"
-    assert "Ana cannot work both a and b: only 11h rest between them" in r["why"]
+    assert ["a needs 1 person", "b needs 1 person", "Ana cannot work both a and b: only 11h rest between them"] in r["why"]
 
 
 def test_weekly_hours_reset_on_monday():
@@ -111,6 +111,17 @@ def test_may_bend_is_respected():
     p["people"][0]["unavailable"] = p["people"][1]["unavailable"] = ["sun"]
     r = solve({**p, "may_bend": ["max_hours"]})
     assert r["status"] == "infeasible" and r["fixes"] == [] and r["notes"]
+
+
+def test_separate_problems_are_all_reported():
+    p = roster(shifts=[{"id": "d", "start": "09:00", "end": "17:00", "dates": "2027-01-08/2027-01-10", "skills": {"keys": 1}}],
+               people=[{"id": "Ana", "skills": ["keys"], "max_hours": 16, "unavailable": ["sat"]}, {"id": "Ben", "max_hours": 8}])
+    why = [w for g in solve(p)["why"] for w in g]
+    assert "Shifts need 24h from people with keys, who can give at most 16h" in why
+    assert "d@2027-01-09 needs 1 with keys and nobody with keys is free" in why
+    q = {"kind": "select", "limits": {"usd": 5, "hrs": 5}, "options": [
+        {"id": "a", "uses": {"usd": 9}, "must": True}, {"id": "b", "uses": {"hrs": 9}, "must": True}]}
+    assert sorted(solve(q)["why"]) == [["hrs is limited to 5", "b has to be picked"], ["usd is limited to 5", "a has to be picked"]]
 
 
 def test_sick_call_moves_as_little_as_possible():

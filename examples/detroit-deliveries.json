@@ -1,0 +1,162 @@
+{
+ "kind": "route",
+ "name": "Metro Detroit deliveries, 16 stops, 3 vans",
+ "depot": {
+  "lat": 42.4606,
+  "lng": -83.1346
+ },
+ "vehicles": [
+  {
+   "id": "van 1",
+   "start": "08:00",
+   "end": "14:00",
+   "capacity": 18
+  },
+  {
+   "id": "van 2",
+   "start": "08:00",
+   "end": "14:00",
+   "capacity": 18
+  },
+  {
+   "id": "van 3",
+   "start": "08:00",
+   "end": "14:00",
+   "capacity": 18
+  }
+ ],
+ "stops": [
+  {
+   "id": "Oak Park",
+   "lat": 42.4595,
+   "lng": -83.1827,
+   "minutes": 12,
+   "size": 3
+  },
+  {
+   "id": "Royal Oak",
+   "lat": 42.4895,
+   "lng": -83.1446,
+   "minutes": 12,
+   "size": 3
+  },
+  {
+   "id": "Hamtramck",
+   "lat": 42.3928,
+   "lng": -83.0496,
+   "minutes": 12,
+   "size": 3
+  },
+  {
+   "id": "Corktown",
+   "lat": 42.331,
+   "lng": -83.066,
+   "minutes": 12,
+   "size": 3,
+   "window": [
+    "10:00",
+    "11:30"
+   ]
+  },
+  {
+   "id": "Warren",
+   "lat": 42.5145,
+   "lng": -83.0147,
+   "minutes": 12,
+   "size": 3
+  },
+  {
+   "id": "Southfield",
+   "lat": 42.4734,
+   "lng": -83.2219,
+   "minutes": 12,
+   "size": 3
+  },
+  {
+   "id": "Berkley",
+   "lat": 42.5031,
+   "lng": -83.1835,
+   "minutes": 12,
+   "size": 3
+  },
+  {
+   "id": "Hazel Park",
+   "lat": 42.4625,
+   "lng": -83.1041,
+   "minutes": 12,
+   "size": 3
+  },
+  {
+   "id": "Highland Park",
+   "lat": 42.4056,
+   "lng": -83.0969,
+   "minutes": 12,
+   "size": 3
+  },
+  {
+   "id": "Eastern Market",
+   "lat": 42.3483,
+   "lng": -83.0405,
+   "minutes": 12,
+   "size": 3,
+   "window": [
+    "08:00",
+    "09:30"
+   ]
+  },
+  {
+   "id": "Dearborn",
+   "lat": 42.3223,
+   "lng": -83.1763,
+   "minutes": 12,
+   "size": 3,
+   "window": [
+    "09:00",
+    "10:30"
+   ]
+  },
+  {
+   "id": "Clawson",
+   "lat": 42.5334,
+   "lng": -83.1463,
+   "minutes": 12,
+   "size": 3
+  },
+  {
+   "id": "Troy",
+   "lat": 42.5803,
+   "lng": -83.1431,
+   "minutes": 12,
+   "size": 3,
+   "window": [
+    "08:30",
+    "10:00"
+   ]
+  },
+  {
+   "id": "Midtown",
+   "lat": 42.3533,
+   "lng": -83.0636,
+   "minutes": 12,
+   "size": 3
+  },
+  {
+   "id": "Grosse Pointe",
+   "lat": 42.3862,
+   "lng": -82.9119,
+   "minutes": 12,
+   "size": 3,
+   "window": [
+    "11:00",
+    "13:00"
+   ]
+  },
+  {
+   "id": "Madison Heights",
+   "lat": 42.4859,
+   "lng": -83.1052,
+   "minutes": 12,
+   "size": 3
+  }
+ ]
+}

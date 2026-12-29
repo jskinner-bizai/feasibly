@@ -10,7 +10,7 @@ from .kinds import KINDS
 from .spec import InputError
 
 INTRO = """Finds plans that satisfy every rule: staff rosters, delivery routes, task schedules, \
-seating and team assignments, budget picks. Use it instead of working such plans out by reasoning. \
+seating and team assignments, budget picks. It takes seconds and checks every rule, so prefer it to working such plans out by hand. \
 Call planning_guide for a kind first; it lists the fields. If a plan is impossible, solve_plan says \
 which rules collide and offers fixes that were tested and work."""
 
@@ -41,10 +41,10 @@ def build():
     def solve_plan(
         problem: Annotated[dict[str, Any], "the problem, as planning_guide describes it"],
         keep: Annotated[dict[str, Any] | None, "an earlier plan or result; the new plan changes as little as possible"] = None,
-        time_limit: Annotated[float, "seconds to search"] = 10,
+        time_limit: Annotated[float, "seconds to search, at most 60"] = 10,
     ) -> dict[str, Any]:
         """Find the best plan that satisfies every rule, or say which rules collide and which tested fixes work."""
-        return _safe(engine.solve, problem, keep=keep, time_limit=max(0.5, min(time_limit, 300)))
+        return _safe(engine.solve, problem, keep=keep, time_limit=max(0.5, min(time_limit, 60)))
 
     @app.tool(annotations=pure)
     def check_plan(problem: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
@@ -54,8 +54,13 @@ def build():
     return app
 
 
-def serve() -> None:
-    build().run("stdio")
+def serve(http: str | None = None) -> None:
+    """stdio by default; `http` as HOST:PORT serves Streamable HTTP at /mcp, keeping no state between calls."""
+    if http is None:
+        build().run("stdio")
+        return
+    host, _, port = http.rpartition(":")
+    build().run("streamable-http", host=host or "127.0.0.1", port=int(port), stateless_http=True, json_response=True)
 
 
 assert set(KINDS) == {"roster", "route", "schedule", "assign", "select"}

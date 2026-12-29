@@ -27,6 +27,7 @@ td{padding:4px 10px;border-top:1px solid var(--line);white-space:nowrap;vertical
 .card{border-top:3px solid var(--c);padding-top:8px}.card b{display:block}.card ul{margin:6px 0 0;padding:0;list-style:none}
 .card li{padding:3px 0;border-top:1px solid var(--line)}.key{display:inline-block;width:10px;height:10px;border-radius:3px;background:var(--c);margin-right:6px}
 svg{display:block;max-width:100%%;height:auto}svg text{fill:var(--ink);font:12px system-ui,sans-serif}svg .soft{fill:var(--soft)}
+svg .halo{paint-order:stroke;stroke:var(--bg);stroke-width:4px;stroke-linejoin:round}
 .bar{height:10px;border-radius:0 4px 4px 0;background:var(--s1)}.track{background:var(--tint);width:260px}
 .bad{color:var(--ink);border-left:4px solid #d03b3b;padding-left:10px;margin:12px 0}
 """ % (";".join(f"--s{i + 1}:{c}" for i, c in enumerate(LIGHT)), ";".join(f"--s{i + 1}:{c}" for i, c in enumerate(DARK)))
@@ -57,6 +58,30 @@ def _roster(p, plan) -> str:
     return "".join(out) + "</table></div>"
 
 
+def _labels(names, homes, legs, width: float):
+    """Put each stop's name beside its marker, on whichever side runs into the least."""
+    taken = [(a - 10, b - 10, a + 10, b + 10) for _, a, b in names] + [(a - 7, b - 7, a + 7, b + 7) for a, b in homes]
+    out = []
+
+    def crosses(leg, box):
+        (x1, y1), (x2, y2) = leg
+        return any(box[0] < x1 + (x2 - x1) * t / 24 < box[2] and box[1] < y1 + (y2 - y1) * t / 24 < box[3] for t in range(25))
+
+    for text, a, b in names:
+        w = 6.6 * len(text)
+        best = None
+        for x, y, anchor, left in ((a + 13, b + 4, "start", a + 13), (a - 13, b + 4, "end", a - 13 - w),
+                                   (a, b - 14, "middle", a - w / 2), (a, b + 22, "middle", a - w / 2)):
+            box = (left, y - 11, left + w, y + 3)
+            cost = 10 * sum(box[0] < t[2] and t[0] < box[2] and box[1] < t[3] and t[1] < box[3] for t in taken)
+            cost += 2 * sum(crosses(leg, box) for leg in legs) + 20 * (box[0] < 0 or box[2] > width)
+            if best is None or cost < best[0]:
+                best = (cost, (text, x, y, anchor), box)
+        taken.append(best[2])
+        out.append(best[1])
+    return out
+
+
 def _route(p, plan) -> str:
     out = []
     rows = [(p.vid[v], r) for v, r in plan["routes"].items() if v in p.vid]
@@ -69,24 +94,26 @@ def _route(p, plan) -> str:
         size = min(820 / w, 460 / hi)
         W, H = w * size + 140, hi * size + 60
         xy = lambda q: ((q["lng"] - min(lo)) * kx * size + 50, (max(la) - q["lat"]) * size + 30)  # noqa: E731
+        legs: list = []
         out.append(f'<svg viewBox="0 0 {W:.0f} {H:.0f}" width="{W:.0f}" role="img" aria-label="Map of the routes">')
         for k, r in rows:
             v = p.V[k]
             seq = [v.home] + [p.S[p.sid[x["stop"]]].at for x in r if x["stop"] in p.sid] + ([v.home] if v.back and r else [])
-            line = " ".join(f"{a:.1f},{b:.1f}" for a, b in map(xy, seq))
+            pts = [xy(q) for q in seq]
+            legs += list(zip(pts, pts[1:]))
+            line = " ".join(f"{a:.1f},{b:.1f}" for a, b in pts)
             if r:
                 out.append(f'<polyline points="{line}" fill="none" style="{_c(k)}" stroke="var(--c)" stroke-width="2" '
                            f'stroke-linejoin="round"><title>{h(v.id)}</title></polyline>')
-        for k, r in rows:
-            for n, x in enumerate(r, 1):
-                if x["stop"] in p.sid:
-                    a, b = xy(p.S[p.sid[x["stop"]]].at)
-                    side = ('end', a - 13) if a > W - 130 else ('start', a + 13)
-                    out.append(f'<g style="{_c(k)}"><title>{h(x["stop"])}, {x["start"][-5:]}</title>'
-                               f'<circle cx="{a:.1f}" cy="{b:.1f}" r="9" fill="var(--bg)" stroke="var(--c)" stroke-width="2"/>'
-                               f'<text x="{a:.1f}" y="{b + 4:.1f}" text-anchor="middle">{n}</text></g>')
-                    if len(p.S) <= 25:
-                        out.append(f'<text x="{side[1]:.1f}" y="{b + 4:.1f}" text-anchor="{side[0]}">{h(x["stop"])}</text>')
+        dots = [(n, k, x, *xy(p.S[p.sid[x["stop"]]].at)) for k, r in rows for n, x in enumerate(r, 1) if x["stop"] in p.sid]
+        homes = [xy(v.home) for v in {id(v.home): v for v in p.V}.values()]
+        spots = _labels([(x["stop"], a, b) for _, _, x, a, b in dots], homes, legs, W) if len(dots) <= 30 else []
+        for n, k, x, a, b in dots:
+            out.append(f'<g style="{_c(k)}"><title>{h(x["stop"])}, {x["start"][-5:]}</title>'
+                       f'<circle cx="{a:.1f}" cy="{b:.1f}" r="9" fill="var(--bg)" stroke="var(--c)" stroke-width="2"/>'
+                       f'<text x="{a:.1f}" y="{b + 4:.1f}" text-anchor="middle">{n}</text></g>')
+        for text, a, b, anchor in spots:
+            out.append(f'<text class="halo" x="{a:.1f}" y="{b:.1f}" text-anchor="{anchor}">{h(text)}</text>')
         for v in {id(v.home): v for v in p.V}.values():
             a, b = xy(v.home)
             out.append(f'<rect x="{a - 6:.1f}" y="{b - 6:.1f}" width="12" height="12" rx="2" fill="var(--ink)">'
@@ -155,13 +182,13 @@ def _select(p, plan) -> str:
     if p.limits:
         out.append("<h2>Budgets</h2><table>")
         for d, cap in p.limits.items():
-            z = sum(o.uses.get(d, 0) for o in p.O if o.id in picked)
+            z = sum(o.uses.get(d, 0) for o in p.opts if o.id in picked)
             pct = min(100, 100 * z / cap) if cap else 0
             out.append(f'<tr><td>{h(d)}</td><td><div class="track"><div class="bar" style="width:{pct:.0f}%"></div></div></td>'
                        f'<td class="num">{nice(round(z, 2))} of {nice(cap)}</td></tr>')
         out.append("</table>")
     for title, keep in (("Picked", True), ("Not picked", False)):
-        rows = [o for o in p.O if (o.id in picked) == keep]
+        rows = [o for o in p.opts if (o.id in picked) == keep]
         if rows:
             out.append(f'<h2>{title}</h2><div class="wrap"><table><tr><th>Option</th><th class="num">Value</th>'
                        + "".join(f'<th class="num">{h(d)}</th>' for d in p.limits) + "</tr>")

@@ -1,0 +1,157 @@
+{
+ "kind": "roster",
+ "shifts": [
+  {
+   "id": "open",
+   "start": "06:30",
+   "end": "14:30",
+   "dates": "2027-01-04/2027-01-10",
+   "need": 2,
+   "skills": {
+    "keys": 1
+   },
+   "overrides": {
+    "2027-01-09": {
+     "need": 3
+    },
+    "2027-01-10": {
+     "need": 3
+    }
+   }
+  },
+  {
+   "id": "mid",
+   "start": "10:00",
+   "end": "18:00",
+   "dates": "2027-01-04/2027-01-10",
+   "need": 1,
+   "overrides": {
+    "2027-01-09": {
+     "need": 2
+    },
+    "2027-01-10": {
+     "need": 2
+    }
+   }
+  },
+  {
+   "id": "close",
+   "start": "14:00",
+   "end": "22:00",
+   "dates": "2027-01-04/2027-01-10",
+   "need": 2,
+   "skills": {
+    "keys": 1,
+    "barista": 1
+   }
+  }
+ ],
+ "people": [
+  {
+   "id": "Priya",
+   "skills": [
+    "keys",
+    "barista"
+   ],
+   "max_hours": 40,
+   "unavailable": [
+    "tue"
+   ]
+  },
+  {
+   "id": "Marcus",
+   "skills": [
+    "keys"
+   ],
+   "max_hours": 40,
+   "unavailable": [
+    "sun"
+   ]
+  },
+  {
+   "id": "Elena",
+   "skills": [
+    "keys",
+    "barista"
+   ],
+   "max_hours": 32,
+   "unavailable": [
+    "fri",
+    "sat"
+   ]
+  },
+  {
+   "id": "Tom",
+   "skills": [
+    "barista"
+   ],
+   "max_hours": 40,
+   "unavailable": [
+    "wed"
+   ]
+  },
+  {
+   "id": "Aisha",
+   "skills": [
+    "keys"
+   ],
+   "max_hours": 40,
+   "unavailable": [
+    "open"
+   ]
+  },
+  {
+   "id": "Joel",
+   "skills": [],
+   "max_hours": 24,
+   "unavailable": [
+    "close"
+   ]
+  },
+  {
+   "id": "Nina",
+   "skills": [
+    "barista"
+   ],
+   "max_hours": 32,
+   "unavailable": [
+    "mon",
+    "thu"
+   ]
+  },
+  {
+   "id": "Sam",
+   "skills": [],
+   "max_hours": 40,
+   "unavailable": []
+  },
+  {
+   "id": "Luca",
+   "skills": [
+    "barista"
+   ],
+   "max_hours": 24,
+   "unavailable": [
+    "2027-01-04/2027-01-07"
+   ]
+  },
+  {
+   "id": "Grace",
+   "skills": [],
+   "max_hours": 24,
+   "unavailable": [
+    "sat"
+   ]
+  }
+ ],
+ "rules": {
+  "min_rest_hours": 11,
+  "max_days_in_row": 5
+ },
+ "apart": [
+  [
+   "Tom",
+   "Sam"
+  ]
+ ]
+}

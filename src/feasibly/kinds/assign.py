@@ -88,7 +88,7 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
 
 
 def build(mo: Model, p: NS) -> Built:
-    m, raw, G, I = mo.m, p.raw, p.G, p.I
+    m, raw, G, I = mo.m, p.raw, p.G, p.I  # noqa: E741
     x = {(i, g): mo.flag("x") for i in range(len(I)) for g in range(len(G))}
     used = [mo.flag("used") for _ in G]
     for i, it in enumerate(I):

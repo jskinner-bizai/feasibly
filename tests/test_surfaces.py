@@ -66,6 +66,14 @@ def _write(tmp_path, obj):
     return f
 
 
+def test_out_file_and_powershell_encoding(tmp_path):
+    prob, res = tmp_path / "p.json", tmp_path / "r.json"
+    prob.write_bytes(json.dumps(KINDS["select"].EXAMPLE).encode("utf-16"))
+    code, out, _ = cli("solve", str(prob), "-o", str(res))
+    assert code == 0 and json.loads(out) == json.loads(res.read_text())
+    assert cli("solve", str(prob), "-o", str(tmp_path / "no" / "r.json"))[0] == 2
+
+
 def test_view_escapes_names():
     p = {"kind": "select", "name": "<script>x</script>", "options": [{"id": "<img onerror=x>", "value": 1}]}
     html = page(p, solve(p))
@@ -107,3 +115,35 @@ def test_mcp_session():
             assert bad.structured_content["status"] == "bad_input" and not bad.is_error
 
     asyncio.run(go())
+
+
+def test_mcp_over_http():
+    pytest.importorskip("mcp.server.mcpserver")
+    import asyncio
+    import socket
+    import time
+
+    from mcp import Client
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = subprocess.Popen([sys.executable, "-m", "feasibly", "mcp", "--http", f"127.0.0.1:{port}"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(100):
+            with socket.socket() as s:
+                if s.connect_ex(("127.0.0.1", port)) == 0:
+                    break
+            time.sleep(0.1)
+
+        async def go():
+            async with Client(f"http://127.0.0.1:{port}/mcp") as c:
+                r = await c.call_tool("solve_plan", {"problem": KINDS["assign"].EXAMPLE})
+                assert r.structured_content["status"] == "optimal"
+
+        asyncio.run(go())
+    finally:
+        server.terminate()
+        server.wait(10)
+    assert cli("mcp", "--http", "nope")[0] == 2

@@ -1,0 +1,85 @@
+{
+ "assignments": {
+  "open@2027-01-04": [
+   "Marcus",
+   "Joel"
+  ],
+  "mid@2027-01-04": [
+   "Elena"
+  ],
+  "close@2027-01-04": [
+   "Priya",
+   "Tom"
+  ],
+  "open@2027-01-05": [
+   "Elena",
+   "Sam"
+  ],
+  "mid@2027-01-05": [
+   "Joel"
+  ],
+  "close@2027-01-05": [
+   "Aisha",
+   "Nina"
+  ],
+  "open@2027-01-06": [
+   "Marcus",
+   "Elena"
+  ],
+  "mid@2027-01-06": [
+   "Sam"
+  ],
+  "close@2027-01-06": [
+   "Priya",
+   "Grace"
+  ],
+  "open@2027-01-07": [
+   "Marcus",
+   "Sam"
+  ],
+  "mid@2027-01-07": [
+   "Grace"
+  ],
+  "close@2027-01-07": [
+   "Tom",
+   "Aisha"
+  ],
+  "open@2027-01-08": [
+   "Marcus",
+   "Luca"
+  ],
+  "mid@2027-01-08": [
+   "Tom"
+  ],
+  "close@2027-01-08": [
+   "Aisha",
+   "Nina"
+  ],
+  "open@2027-01-09": [
+   "Marcus",
+   "Tom",
+   "Luca"
+  ],
+  "mid@2027-01-09": [
+   "Joel",
+   "Sam"
+  ],
+  "close@2027-01-09": [
+   "Aisha",
+   "Nina"
+  ],
+  "open@2027-01-10": [
+   "Elena",
+   "Sam",
+   "Grace"
+  ],
+  "mid@2027-01-10": [
+   "Nina",
+   "Luca"
+  ],
+  "close@2027-01-10": [
+   "Tom",
+   "Aisha"
+  ]
+ }
+}

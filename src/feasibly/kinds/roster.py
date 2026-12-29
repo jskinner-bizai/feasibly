@@ -25,13 +25,13 @@ FIELDS = top({
         "id": F("str", req=True),
         "start": F("time", "ISO time, or HH:MM when `dates` is given", req=True),
         "end": F("time", "an HH:MM end at or before the start means the next day", req=True),
-        "need": F("int", "people needed", default=1, lo=0),
-        "max": F("int", "most people allowed. Default: same as need", lo=0),
+        "need": F("int", "people on the shift: exactly this many, unless `max` is higher", default=1, lo=0),
+        "max": F("int", "allow up to this many", lo=0),
         "skills": _skills,
         "dates": F("any", "repeat this shift: a list of dates or 'first/last'. Ids become id@date",
                    alts=[F("str"), F("list", of=F("date"))]),
         "on": F("list", "keep only these weekdays of `dates`", of=F("str", enum=DAYS)),
-        "overrides": F("map", "per-date changes to a repeated shift", of=F("obj", fields={
+        "overrides": F("map", "changes on one date, keyed by date. Fields left out keep the shift's value", of=F("obj", fields={
             "need": F("int", lo=0), "max": F("int", lo=0), "skills": _skills,
             "closed": F("bool", "drop the shift on this date")})),
     })),
@@ -41,7 +41,8 @@ FIELDS = top({
         "max_hours": F("num", "over the whole roster", lo=0),
         "max_hours_per_week": F("num", "Monday to Sunday", lo=0),
         "min_hours": F("num", "over the whole roster", lo=0),
-        "unavailable": F("list", _when, of=F("any"), default=list),
+        "unavailable": F("list", _when + ". A day also blocks a night shift that runs into it",
+                         of=F("any"), default=list),
         "prefers": F("list", _when, of=F("any"), default=list),
         "avoids": F("list", _when, of=F("any"), default=list),
         "rate": F("num", "pay per hour, used by the cost goal", lo=0),
@@ -521,4 +522,21 @@ def headline(p: NS) -> list[str]:
         have = sum(can(q, js) for q in p.people if k in q.skills)
         if need > have:
             out.append(f"Shifts need {_hrs(need)} from people with {k}, who can give at most {_hrs(have)}")
+    free = [[q for q in p.people if not any(j in hit for _, _, hit in q.off)] for j in every]
+    for j, s in enumerate(p.shifts):
+        if len(free[j]) < s.need:
+            out.append(f"{s.id} needs {s.need} and only {plural(len(free[j]), 'person is', 'people are')} free")
+        for k, n in s.skills.items():
+            have = [q.id for q in free[j] if k in q.skills]
+            if len(have) < n:
+                out.append(f"{s.id} needs {n} with {k} and {join(have) if have else 'nobody'} "
+                           f"with {k} {'is' if len(have) < 2 else 'are'} free")
+    for d in sorted({day_of(s.start) for s in p.shifts}):
+        js = [j for j in every if day_of(p.shifts[j].start) == d]
+        # Only a fair count when nobody could work two of that day's shifts.
+        solo = p.per_day == 1 or all(p.shifts[a].start < p.shifts[b].end + p.rest and p.shifts[b].start < p.shifts[a].end + p.rest
+                                     for a in js for b in js if a < b)
+        need, have = sum(p.shifts[j].need for j in js), len({q.id for j in js for q in free[j]})
+        if len(js) > 1 and solo and need > have:
+            out.append(f"{d:%A} {d} needs {need} people and only {plural(have, 'is', 'are')} free")
     return out

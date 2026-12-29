@@ -1,0 +1,242 @@
+{
+ "assignments": {
+  "early@2027-01-04": [
+   "Kira",
+   "Mona",
+   "Nick",
+   "Zane"
+  ],
+  "late@2027-01-04": [
+   "Finn",
+   "Rosa",
+   "Uma",
+   "Wren"
+  ],
+  "night@2027-01-04": [
+   "Ada",
+   "Gia",
+   "Pete"
+  ],
+  "early@2027-01-05": [
+   "Dan",
+   "Jack",
+   "Mona",
+   "Seth"
+  ],
+  "late@2027-01-05": [
+   "Ben",
+   "Cleo",
+   "Kira",
+   "Uma"
+  ],
+  "night@2027-01-05": [
+   "Iris",
+   "Orla",
+   "Pete"
+  ],
+  "early@2027-01-06": [
+   "Gia",
+   "Nick",
+   "Quinn",
+   "Tara"
+  ],
+  "late@2027-01-06": [
+   "Hugo",
+   "Leo",
+   "Mona",
+   "Uma"
+  ],
+  "night@2027-01-06": [
+   "Eve",
+   "Iris",
+   "Rosa"
+  ],
+  "early@2027-01-07": [
+   "Finn",
+   "Nick",
+   "Quinn",
+   "Tara"
+  ],
+  "late@2027-01-07": [
+   "Ada",
+   "Gia",
+   "Hugo",
+   "Leo"
+  ],
+  "night@2027-01-07": [
+   "Eve",
+   "Orla",
+   "Rosa"
+  ],
+  "early@2027-01-08": [
+   "Cleo",
+   "Finn",
+   "Mona",
+   "Pete"
+  ],
+  "late@2027-01-08": [
+   "Hugo",
+   "Leo",
+   "Uma",
+   "Wren"
+  ],
+  "night@2027-01-08": [
+   "Eve",
+   "Orla",
+   "Rosa"
+  ],
+  "early@2027-01-09": [
+   "Cleo",
+   "Finn",
+   "Mona",
+   "Nick"
+  ],
+  "late@2027-01-09": [
+   "Gia",
+   "Hugo",
+   "Leo",
+   "Quinn"
+  ],
+  "night@2027-01-09": [
+   "Dan",
+   "Eve",
+   "Pete"
+  ],
+  "early@2027-01-10": [
+   "Ben",
+   "Finn",
+   "Mona",
+   "Nick"
+  ],
+  "late@2027-01-10": [
+   "Cleo",
+   "Leo",
+   "Orla",
+   "Quinn"
+  ],
+  "night@2027-01-10": [
+   "Gia",
+   "Iris",
+   "Pete"
+  ],
+  "early@2027-01-11": [
+   "Hugo",
+   "Kira",
+   "Mona",
+   "Uma"
+  ],
+  "late@2027-01-11": [
+   "Ada",
+   "Finn",
+   "Vic",
+   "Wren"
+  ],
+  "night@2027-01-11": [
+   "Gia",
+   "Iris",
+   "Jack"
+  ],
+  "early@2027-01-12": [
+   "Leo",
+   "Mona",
+   "Orla",
+   "Tara"
+  ],
+  "late@2027-01-12": [
+   "Hugo",
+   "Quinn",
+   "Vic",
+   "Wren"
+  ],
+  "night@2027-01-12": [
+   "Eve",
+   "Rosa",
+   "Zane"
+  ],
+  "early@2027-01-13": [
+   "Ada",
+   "Cleo",
+   "Gia",
+   "Tara"
+  ],
+  "late@2027-01-13": [
+   "Ben",
+   "Finn",
+   "Iris",
+   "Vic"
+  ],
+  "night@2027-01-13": [
+   "Eve",
+   "Kira",
+   "Seth"
+  ],
+  "early@2027-01-14": [
+   "Ada",
+   "Cleo",
+   "Wren",
+   "Zane"
+  ],
+  "late@2027-01-14": [
+   "Finn",
+   "Quinn",
+   "Uma",
+   "Vic"
+  ],
+  "night@2027-01-14": [
+   "Eve",
+   "Kira",
+   "Seth"
+  ],
+  "early@2027-01-15": [
+   "Ada",
+   "Cleo",
+   "Jack",
+   "Wren"
+  ],
+  "late@2027-01-15": [
+   "Ben",
+   "Orla",
+   "Quinn",
+   "Uma"
+  ],
+  "night@2027-01-15": [
+   "Finn",
+   "Mona",
+   "Zane"
+  ],
+  "early@2027-01-16": [
+   "Cleo",
+   "Iris",
+   "Kira",
+   "Seth"
+  ],
+  "late@2027-01-16": [
+   "Dan",
+   "Eve",
+   "Orla",
+   "Tara"
+  ],
+  "night@2027-01-16": [
+   "Jack",
+   "Quinn",
+   "Vic"
+  ],
+  "early@2027-01-17": [
+   "Finn",
+   "Gia",
+   "Mona",
+   "Wren"
+  ],
+  "late@2027-01-17": [
+   "Dan",
+   "Eve",
+   "Orla",
+   "Tara"
+  ],
+  "night@2027-01-17": [
+   "Jack",
+   "Uma",
+   "Vic"
+  ]
+ }
+}

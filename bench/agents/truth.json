@@ -1,0 +1,794 @@
+{
+ "cafe": {
+  "kind": "roster",
+  "shifts": [
+   {
+    "id": "open",
+    "start": "06:30",
+    "end": "14:30",
+    "dates": "2027-01-04/2027-01-10",
+    "need": 2,
+    "skills": {
+     "keys": 1
+    },
+    "overrides": {
+     "2027-01-09": {
+      "need": 3
+     },
+     "2027-01-10": {
+      "need": 3
+     }
+    }
+   },
+   {
+    "id": "mid",
+    "start": "10:00",
+    "end": "18:00",
+    "dates": "2027-01-04/2027-01-10",
+    "need": 1,
+    "overrides": {
+     "2027-01-09": {
+      "need": 2
+     },
+     "2027-01-10": {
+      "need": 2
+     }
+    }
+   },
+   {
+    "id": "close",
+    "start": "14:00",
+    "end": "22:00",
+    "dates": "2027-01-04/2027-01-10",
+    "need": 2,
+    "skills": {
+     "keys": 1,
+     "barista": 1
+    }
+   }
+  ],
+  "people": [
+   {
+    "id": "Priya",
+    "skills": [
+     "keys",
+     "barista"
+    ],
+    "max_hours": 40,
+    "unavailable": [
+     "tue"
+    ]
+   },
+   {
+    "id": "Marcus",
+    "skills": [
+     "keys"
+    ],
+    "max_hours": 40,
+    "unavailable": [
+     "sun"
+    ]
+   },
+   {
+    "id": "Elena",
+    "skills": [
+     "keys",
+     "barista"
+    ],
+    "max_hours": 32,
+    "unavailable": [
+     "fri",
+     "sat"
+    ]
+   },
+   {
+    "id": "Tom",
+    "skills": [
+     "barista"
+    ],
+    "max_hours": 40,
+    "unavailable": [
+     "wed"
+    ]
+   },
+   {
+    "id": "Aisha",
+    "skills": [
+     "keys"
+    ],
+    "max_hours": 40,
+    "unavailable": [
+     "open"
+    ]
+   },
+   {
+    "id": "Joel",
+    "skills": [],
+    "max_hours": 24,
+    "unavailable": [
+     "close"
+    ]
+   },
+   {
+    "id": "Nina",
+    "skills": [
+     "barista"
+    ],
+    "max_hours": 32,
+    "unavailable": [
+     "mon",
+     "thu"
+    ]
+   },
+   {
+    "id": "Sam",
+    "skills": [],
+    "max_hours": 40,
+    "unavailable": []
+   },
+   {
+    "id": "Luca",
+    "skills": [
+     "barista"
+    ],
+    "max_hours": 24,
+    "unavailable": [
+     "2027-01-04/2027-01-07"
+    ]
+   },
+   {
+    "id": "Grace",
+    "skills": [],
+    "max_hours": 24,
+    "unavailable": [
+     "sat"
+    ]
+   }
+  ],
+  "rules": {
+   "min_rest_hours": 11,
+   "max_days_in_row": 5
+  },
+  "apart": [
+   [
+    "Tom",
+    "Sam"
+   ]
+  ]
+ },
+ "sick-call": {
+  "kind": "roster",
+  "shifts": [
+   {
+    "id": "open",
+    "start": "06:30",
+    "end": "14:30",
+    "dates": "2027-01-04/2027-01-10",
+    "need": 2,
+    "skills": {
+     "keys": 1
+    },
+    "overrides": {
+     "2027-01-09": {
+      "need": 3
+     },
+     "2027-01-10": {
+      "need": 3
+     }
+    }
+   },
+   {
+    "id": "mid",
+    "start": "10:00",
+    "end": "18:00",
+    "dates": "2027-01-04/2027-01-10",
+    "need": 1,
+    "overrides": {
+     "2027-01-09": {
+      "need": 2
+     },
+     "2027-01-10": {
+      "need": 2
+     }
+    }
+   },
+   {
+    "id": "close",
+    "start": "14:00",
+    "end": "22:00",
+    "dates": "2027-01-04/2027-01-10",
+    "need": 2,
+    "skills": {
+     "keys": 1,
+     "barista": 1
+    }
+   }
+  ],
+  "people": [
+   {
+    "id": "Priya",
+    "skills": [
+     "keys",
+     "barista"
+    ],
+    "max_hours": 40,
+    "unavailable": [
+     "tue",
+     "2027-01-07/2027-01-09"
+    ]
+   },
+   {
+    "id": "Marcus",
+    "skills": [
+     "keys"
+    ],
+    "max_hours": 40,
+    "unavailable": [
+     "sun"
+    ]
+   },
+   {
+    "id": "Elena",
+    "skills": [
+     "keys",
+     "barista"
+    ],
+    "max_hours": 32,
+    "unavailable": [
+     "fri",
+     "sat"
+    ]
+   },
+   {
+    "id": "Tom",
+    "skills": [
+     "barista"
+    ],
+    "max_hours": 40,
+    "unavailable": [
+     "wed"
+    ]
+   },
+   {
+    "id": "Aisha",
+    "skills": [
+     "keys"
+    ],
+    "max_hours": 40,
+    "unavailable": [
+     "open"
+    ]
+   },
+   {
+    "id": "Joel",
+    "skills": [],
+    "max_hours": 24,
+    "unavailable": [
+     "close"
+    ]
+   },
+   {
+    "id": "Nina",
+    "skills": [
+     "barista"
+    ],
+    "max_hours": 32,
+    "unavailable": [
+     "mon",
+     "thu"
+    ]
+   },
+   {
+    "id": "Sam",
+    "skills": [],
+    "max_hours": 40,
+    "unavailable": []
+   },
+   {
+    "id": "Luca",
+    "skills": [
+     "barista"
+    ],
+    "max_hours": 24,
+    "unavailable": [
+     "2027-01-04/2027-01-07"
+    ]
+   },
+   {
+    "id": "Grace",
+    "skills": [],
+    "max_hours": 24,
+    "unavailable": [
+     "sat"
+    ]
+   }
+  ],
+  "rules": {
+   "min_rest_hours": 11,
+   "max_days_in_row": 5
+  },
+  "apart": [
+   [
+    "Tom",
+    "Sam"
+   ]
+  ]
+ },
+ "impossible": {
+  "kind": "roster",
+  "shifts": [
+   {
+    "id": "open",
+    "start": "06:30",
+    "end": "14:30",
+    "dates": "2027-01-04/2027-01-10",
+    "need": 2,
+    "skills": {
+     "keys": 1
+    },
+    "overrides": {
+     "2027-01-09": {
+      "need": 3
+     },
+     "2027-01-10": {
+      "need": 3
+     }
+    }
+   },
+   {
+    "id": "mid",
+    "start": "10:00",
+    "end": "18:00",
+    "dates": "2027-01-04/2027-01-10",
+    "need": 1,
+    "overrides": {
+     "2027-01-09": {
+      "need": 2
+     },
+     "2027-01-10": {
+      "need": 2
+     }
+    }
+   },
+   {
+    "id": "close",
+    "start": "14:00",
+    "end": "22:00",
+    "dates": "2027-01-04/2027-01-10",
+    "need": 2,
+    "skills": {
+     "keys": 1,
+     "barista": 1
+    }
+   }
+  ],
+  "people": [
+   {
+    "id": "Priya",
+    "skills": [
+     "keys",
+     "barista"
+    ],
+    "max_hours": 40,
+    "unavailable": [
+     "2027-01-04/2027-01-10"
+    ]
+   },
+   {
+    "id": "Marcus",
+    "skills": [
+     "keys"
+    ],
+    "max_hours": 40,
+    "unavailable": [
+     "sat",
+     "sun"
+    ]
+   },
+   {
+    "id": "Elena",
+    "skills": [
+     "keys",
+     "barista"
+    ],
+    "max_hours": 32,
+    "unavailable": [
+     "fri",
+     "sat"
+    ]
+   },
+   {
+    "id": "Tom",
+    "skills": [
+     "barista"
+    ],
+    "max_hours": 40,
+    "unavailable": [
+     "wed"
+    ]
+   },
+   {
+    "id": "Aisha",
+    "skills": [
+     "keys"
+    ],
+    "max_hours": 40,
+    "unavailable": [
+     "open"
+    ]
+   },
+   {
+    "id": "Joel",
+    "skills": [],
+    "max_hours": 24,
+    "unavailable": [
+     "close"
+    ]
+   },
+   {
+    "id": "Nina",
+    "skills": [
+     "barista"
+    ],
+    "max_hours": 32,
+    "unavailable": [
+     "mon",
+     "thu"
+    ]
+   },
+   {
+    "id": "Sam",
+    "skills": [],
+    "max_hours": 40,
+    "unavailable": []
+   },
+   {
+    "id": "Luca",
+    "skills": [
+     "barista"
+    ],
+    "max_hours": 24,
+    "unavailable": [
+     "2027-01-04/2027-01-07"
+    ]
+   },
+   {
+    "id": "Grace",
+    "skills": [],
+    "max_hours": 24,
+    "unavailable": [
+     "sat"
+    ]
+   }
+  ],
+  "rules": {
+   "min_rest_hours": 11,
+   "max_days_in_row": 5
+  },
+  "apart": [
+   [
+    "Tom",
+    "Sam"
+   ]
+  ]
+ },
+ "ward": {
+  "kind": "roster",
+  "shifts": [
+   {
+    "id": "early",
+    "start": "07:00",
+    "end": "15:00",
+    "dates": "2027-01-04/2027-01-17",
+    "need": 4,
+    "skills": {
+     "charge": 1,
+     "med": 2
+    }
+   },
+   {
+    "id": "late",
+    "start": "15:00",
+    "end": "23:00",
+    "dates": "2027-01-04/2027-01-17",
+    "need": 4,
+    "skills": {
+     "charge": 1,
+     "med": 2
+    }
+   },
+   {
+    "id": "night",
+    "start": "23:00",
+    "end": "07:00",
+    "dates": "2027-01-04/2027-01-17",
+    "need": 3,
+    "skills": {
+     "charge": 1,
+     "med": 1
+    }
+   }
+  ],
+  "people": [
+   {
+    "id": "Ada",
+    "skills": [
+     "charge",
+     "med"
+    ],
+    "max_hours": 80,
+    "unavailable": [
+     "2027-01-12",
+     "2027-01-17"
+    ]
+   },
+   {
+    "id": "Ben",
+    "skills": [],
+    "max_hours": 80,
+    "unavailable": [
+     "2027-01-11",
+     "2027-01-12",
+     "night"
+    ]
+   },
+   {
+    "id": "Cleo",
+    "skills": [
+     "med"
+    ],
+    "max_hours": 64,
+    "unavailable": [
+     "2027-01-06",
+     "2027-01-07",
+     "2027-01-12"
+    ]
+   },
+   {
+    "id": "Dan",
+    "skills": [],
+    "max_hours": 48,
+    "unavailable": [
+     "2027-01-13",
+     "2027-01-14"
+    ]
+   },
+   {
+    "id": "Eve",
+    "skills": [
+     "charge",
+     "med"
+    ],
+    "max_hours": 80,
+    "unavailable": [
+     "2027-01-05",
+     "2027-01-11"
+    ]
+   },
+   {
+    "id": "Finn",
+    "skills": [
+     "med"
+    ],
+    "max_hours": 80,
+    "unavailable": [
+     "2027-01-05",
+     "2027-01-06"
+    ]
+   },
+   {
+    "id": "Gia",
+    "skills": [
+     "med"
+    ],
+    "max_hours": 64,
+    "unavailable": [
+     "2027-01-14",
+     "2027-01-15",
+     "2027-01-16"
+    ]
+   },
+   {
+    "id": "Hugo",
+    "skills": [],
+    "max_hours": 48,
+    "unavailable": [
+     "2027-01-10",
+     "2027-01-13",
+     "night"
+    ]
+   },
+   {
+    "id": "Iris",
+    "skills": [
+     "charge",
+     "med"
+    ],
+    "max_hours": 80,
+    "unavailable": [
+     "2027-01-14",
+     "2027-01-15"
+    ]
+   },
+   {
+    "id": "Jack",
+    "skills": [],
+    "max_hours": 80,
+    "unavailable": [
+     "2027-01-06",
+     "2027-01-13",
+     "2027-01-14"
+    ]
+   },
+   {
+    "id": "Kira",
+    "skills": [
+     "med"
+    ],
+    "max_hours": 64,
+    "unavailable": [
+     "2027-01-12",
+     "2027-01-17"
+    ]
+   },
+   {
+    "id": "Leo",
+    "skills": [],
+    "max_hours": 48,
+    "unavailable": [
+     "2027-01-04",
+     "2027-01-17"
+    ]
+   },
+   {
+    "id": "Mona",
+    "skills": [
+     "charge",
+     "med"
+    ],
+    "max_hours": 80,
+    "unavailable": [
+     "2027-01-07",
+     "2027-01-13"
+    ]
+   },
+   {
+    "id": "Nick",
+    "skills": [],
+    "max_hours": 80,
+    "unavailable": [
+     "2027-01-11",
+     "2027-01-16",
+     "night"
+    ]
+   },
+   {
+    "id": "Orla",
+    "skills": [
+     "med"
+    ],
+    "max_hours": 64,
+    "unavailable": [
+     "2027-01-11",
+     "2027-01-13"
+    ]
+   },
+   {
+    "id": "Pete",
+    "skills": [
+     "med"
+    ],
+    "max_hours": 48,
+    "unavailable": [
+     "2027-01-07",
+     "2027-01-12"
+    ]
+   },
+   {
+    "id": "Quinn",
+    "skills": [
+     "charge",
+     "med"
+    ],
+    "max_hours": 80,
+    "unavailable": [
+     "2027-01-04",
+     "2027-01-08",
+     "2027-01-11"
+    ]
+   },
+   {
+    "id": "Rosa",
+    "skills": [],
+    "max_hours": 80,
+    "unavailable": [
+     "2027-01-05",
+     "2027-01-11",
+     "2027-01-14"
+    ]
+   },
+   {
+    "id": "Seth",
+    "skills": [
+     "med"
+    ],
+    "max_hours": 64,
+    "unavailable": [
+     "2027-01-10",
+     "2027-01-12"
+    ]
+   },
+   {
+    "id": "Tara",
+    "skills": [],
+    "max_hours": 48,
+    "unavailable": [
+     "2027-01-08",
+     "2027-01-15",
+     "night"
+    ]
+   },
+   {
+    "id": "Uma",
+    "skills": [
+     "charge",
+     "med"
+    ],
+    "max_hours": 80,
+    "unavailable": [
+     "2027-01-07",
+     "2027-01-16"
+    ]
+   },
+   {
+    "id": "Vic",
+    "skills": [],
+    "max_hours": 80,
+    "unavailable": [
+     "2027-01-04",
+     "2027-01-05",
+     "2027-01-08"
+    ]
+   },
+   {
+    "id": "Wren",
+    "skills": [
+     "med"
+    ],
+    "max_hours": 64,
+    "unavailable": [
+     "2027-01-05",
+     "2027-01-10",
+     "2027-01-16"
+    ]
+   },
+   {
+    "id": "Zane",
+    "skills": [],
+    "max_hours": 48,
+    "unavailable": [
+     "2027-01-08",
+     "2027-01-17"
+    ]
+   }
+  ],
+  "rules": {
+   "min_rest_hours": 11,
+   "max_days_in_row": 5
+  },
+  "apart": [
+   [
+    "Ada",
+    "Ben"
+   ],
+   [
+    "Cleo",
+    "Dan"
+   ],
+   [
+    "Eve",
+    "Finn"
+   ]
+  ]
+ }
+}
