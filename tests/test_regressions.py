@@ -1,5 +1,6 @@
 """Bugs found in review before the first release. Each of these once gave a wrong answer or a crash."""
 
+import decimal
 import itertools
 import json
 import math
@@ -522,3 +523,70 @@ def test_hours_typed_as_a_fraction_are_whole_minutes():
 ])
 def test_repairs_that_need_two_edits_work(problem):
     works(problem)
+
+
+def test_no_equipment_is_not_the_same_as_unknown_equipment():
+    p = schedule({"minutes": 10, "one_of": ["x"]}, {"minutes": 30, "one_of": ["x"]}, resources=[{"id": "x"}])
+    was = {"a": {"start": "09:00", "on": []}, "b": {"start": "09:00", "on": ["x"]}}
+    assert [c["task"] for c in solve(p, keep={"tasks": was})["changes"]] == ["a"]
+    r = solve(schedule({"one_of": ["x"]}, resources=[{"id": "x"}]), keep={"tasks": {"a": {"start": "09:00"}}})
+    assert r["changes"] == []
+    assert not check(p, {"tasks": {"a": {"start": "09:00"}, "b": {"start": "09:00"}}})["valid"]
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_rerouting_matches_brute_force(seed):
+    """Fewest stops on another van, then fewest minutes moved, then the goal, over every order and every minute."""
+    r = random.Random(seed)
+    n, first, last = r.randint(1, 3), 540, 553
+    names, spots = "abc"[:n], "abc"[:n] + "h"
+    drive = {i: {j: r.randint(1, 3) for j in spots if j != i} for i in spots}
+    stops = [{"id": s, "place": s, "minutes": r.randint(1, 2), "optional": r.random() < 0.4} for s in names]
+    was = {s: (r.choice("vw"), r.randint(first, last)) for s in names if r.random() < 0.85}
+    gone = [s for s in names if s not in was]
+
+    def clock(m):
+        return f"{m // 60:02d}:{m % 60:02d}"
+
+    p = {"kind": "route", "depot": {"place": "h"}, "travel": {"minutes": drive}, "goal": ["finish"], "stops": stops,
+         "vehicles": [{"id": v, "start": clock(first), "end": clock(last)} for v in "vw"]}
+    best = None
+    for vans in itertools.product(*[("v", "w", None) if s["optional"] else ("v", "w") for s in stops]):
+        for at in itertools.product(*[range(first, last) if v else (0,) for v in vans]):
+            finish = first
+            for v in "vw":
+                here, now = "h", first
+                for start, i in sorted((at[i], i) for i in range(n) if vans[i] == v):
+                    if start < now + drive[here][names[i]]:
+                        break
+                    here, now = names[i], start + stops[i]["minutes"]
+                else:
+                    if here != "h":
+                        finish = max(finish, now + drive[here]["h"])
+                        if now + drive[here]["h"] > last:
+                            break
+                    continue
+                break
+            else:
+                new = dict(zip(names, zip(vans, at)))
+                score = (sum(new[s][0] != v for s, (v, _) in was.items()) + sum(new[s][0] is not None for s in gone),
+                         sum(abs(new[s][1] - m) for s, (_, m) in was.items() if new[s][0]), finish)
+                best = min(best or score, score)
+    keep = {"routes": {v: [{"stop": s, "start": clock(m)} for s, (x, m) in was.items() if x == v] for v in "vw"}, "skipped": gone}
+    got = solve(p, keep=keep, explain=False)
+    if best is None:
+        assert got["status"] == "infeasible"
+        return
+    new = {x["stop"]: (v, int(x["start"][:2]) * 60 + int(x["start"][3:])) for v, rows in got["plan"]["routes"].items() for x in rows}
+    assert got["status"] == "optimal"
+    assert (sum(new.get(s, (None,))[0] != v for s, (v, _) in was.items()) + sum(s in new for s in gone),
+            sum(abs(new[s][1] - m) for s, (_, m) in was.items() if s in new)) == best[:2]
+
+
+def test_the_callers_decimal_settings_do_not_matter():
+    p = select({"usd": 12345.44}, {"must": True, "uses": {"usd": 12345.45}})
+    with decimal.localcontext(decimal.Context(prec=6)):
+        assert solve(p, explain=False)["status"] == "infeasible"
+        assert not check(p, {"picked": ["a"]})["valid"]
+        p["limits"]["usd"] = 12345.45
+        assert solve(p)["info"]["left"]["usd"] == 0

@@ -273,11 +273,12 @@ def build(mo: Model, p: NS) -> Built:
         rows = [(p.vid[v], p.sid[r["stop"]], parse_time(r["start"])) for v, rs in prev["routes"].items() if v in p.vid
                 for r in rs if r["stop"] in p.sid]
         moves = []
-        for k, j, at in rows:
+        for _, j, at in rows:
             if at[0] == p.style:
                 d = mo.num(0, max(abs(at[1] - lo), abs(hi - at[1])), "moved")
-                m.add(d >= t[j] - at[1]).only_enforce_if(on[k, j])
-                m.add(d >= at[1] - t[j]).only_enforce_if(on[k, j])
+                for k in range(len(V)):
+                    m.add(d >= t[j] - at[1]).only_enforce_if(on[k, j])
+                    m.add(d >= at[1] - t[j]).only_enforce_if(on[k, j])
                 moves.append(d)
                 held.add(j)
         changed = [1 - on[k, j] for k, j, _ in rows]

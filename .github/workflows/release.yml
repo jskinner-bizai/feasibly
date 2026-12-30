@@ -20,7 +20,8 @@ jobs:
           grep -q "^## $v" CHANGELOG.md
       - run: uv build && uvx twine check --strict dist/*
       - run: test -f "dist/feasibly-${GITHUB_REF_NAME#v}-py3-none-any.whl" && test -f "dist/feasibly-${GITHUB_REF_NAME#v}.tar.gz"
-      - run: unzip -p dist/*.whl '*.dist-info/METADATA' | grep -qx "Version. ${GITHUB_REF_NAME#v}"
+      - run: |
+          unzip -p dist/*.whl '*.dist-info/METADATA' | grep -qxF "Version: ${GITHUB_REF_NAME#v}"
       - name: Test the built wheel, not the source
         run: |
           uv venv --clear --python 3.13

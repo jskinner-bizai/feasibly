@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import decimal
+import functools
 import time
 from typing import Any
 
@@ -96,6 +98,16 @@ def _optimise(kind, p, keep: dict | None, seconds: float, workers: int):
     return ("optimal" if done else "feasible"), plan, report
 
 
+def _exactly(fn):
+    """Amounts stay exact whatever decimal precision the calling program has set for itself."""
+    @functools.wraps(fn)
+    def run_exactly(*args, **kwargs):
+        with decimal.localcontext(decimal.Context(prec=60)):
+            return fn(*args, **kwargs)
+    return run_exactly
+
+
+@_exactly
 def solve(problem: dict, keep: dict | None = None, time_limit: float = 10.0, explain: bool = True,
           workers: int = 8) -> dict:
     """Find the best plan for `problem`.
@@ -134,6 +146,7 @@ def solve(problem: dict, keep: dict | None = None, time_limit: float = 10.0, exp
     return out
 
 
+@_exactly
 def check(problem: dict, plan: dict) -> dict:
     """Test any plan against the problem's rules without using the solver."""
     kind, p = _open(problem)

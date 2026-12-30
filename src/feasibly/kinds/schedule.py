@@ -248,12 +248,12 @@ def build(mo: Model, p: NS) -> Built:
             at, i = parse_time(row["start"]), p.tid.get(name)
             if i is None or at[0] != p.style:
                 continue
-            t, was = p.T[i], set(row.get("on") or [])
+            t, was = p.T[i], None if row["on"] is None else set(row["on"])
             moved, d = mo.flag("changed"), mo.num(0, abs(at[1] - p.t0) + span, "moved")
             m.add(d >= s[i] - at[1])
             m.add(d >= at[1] - s[i])
             m.add(d == 0).only_enforce_if(~moved)
-            if was:  # left out: the caller only knows the time
+            if was is not None:
                 fixed, free = {p.R[r].id for r in t.uses}, {p.R[r].id for r in t.opts}
                 if not fixed <= was or not was <= fixed | free or len(was - fixed) != bool(t.opts):
                     m.add(moved == 1)
@@ -276,7 +276,7 @@ def extract(value, b: Built, p: NS) -> dict:
 
 
 PLAN = F("obj", fields={"tasks": F("map", req=True, of=F("obj", fields={
-    "start": F("time", req=True), "end": F("time"), "on": F("list", of=F("str"), default=list)}))})
+    "start": F("time", req=True), "end": F("time"), "on": F("list", "leave out when unknown", of=F("str"))}))})
 
 
 def check(p: NS, plan: dict) -> tuple[list[dict], dict]:
@@ -364,7 +364,7 @@ def changes(p: NS, old: dict, new: dict) -> list[dict]:
     say = lambda r: f"{r['start']} on {join(r['on'])}" if r and r.get("on") else r["start"] if r else "not scheduled"  # noqa: E731
     for t in p.T:
         a, b = old["tasks"].get(t.id), new["tasks"].get(t.id)
-        if a is None or b is None or a["start"] != b["start"] or (a.get("on") and set(a["on"]) != set(b["on"])):
+        if a is None or b is None or a["start"] != b["start"] or (a["on"] is not None and set(a["on"]) != set(b["on"])):
             out.append({"task": t.id, "was": say(a), "now": say(b)})
     return out + [{"task": t, "was": say(r), "now": "no longer in the problem"} for t, r in old["tasks"].items() if t not in p.tid]
 
