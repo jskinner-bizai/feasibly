@@ -279,3 +279,11 @@ def test_a_fix_leaves_every_other_number_alone(tmp_path):
     assert code == 0 and '"max_hours": 8.1666666666666667' in fixed
     assert json.loads(fixed)["shifts"][0]["need"] == 1
     assert cli("solve", "-", stdin=fixed)[0] == 0
+
+
+def test_a_picture_never_replaces_the_problem_or_the_plan(tmp_path):
+    problem, plan = _write(tmp_path, KINDS["select"].EXAMPLE), tmp_path / "plan.json"
+    assert cli("solve", str(problem), "-o", str(plan))[0] == 0
+    for f in (problem, plan):
+        before = f.read_text()
+        assert cli("view", str(problem), str(plan), "-o", str(f))[0] == 2 and f.read_text() == before

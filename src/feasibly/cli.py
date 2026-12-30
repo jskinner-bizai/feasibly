@@ -244,6 +244,8 @@ def _run(a: argparse.Namespace) -> int:
     elif a.cmd == "view":
         from .view import page
 
+        if a.out != "-" and any(f != "-" and _same_file(f, a.out) for f in (a.problem, a.plan)):
+            raise Usage("--out is one of the input files, choose another name")
         html = page(_load(a.problem, "problem"), _load(a.plan, "plan"))
         if a.out == "-":
             print(html if _utf8() else html.encode("ascii", "xmlcharrefreplace").decode())
