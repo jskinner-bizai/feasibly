@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import datetime as dt
-import math
 from types import SimpleNamespace as NS
 
 from ..model import Model, Rule
 from ..patch import drop, put
-from ..spec import F, Problems, day_of, dec, esc, fits, minutes_at, nice, parse_date, parse_time, scale, show_time, up, whole
+from ..spec import F, Problems, cost_fits, day_of, dec, esc, minutes, minutes_at, nice, parse_date, parse_time, scale, show_time, up, whole
 from .base import Built, ids, join, known, plural, small_enough, top
 
 NAME = "roster"
@@ -172,8 +171,8 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
             return [j for j, s in enumerate(shifts) if s.start < b[1] and a[1] < s.end]
         if isinstance(e, str):
             named = [n for n, name in enumerate(_NAMES) if len(e) >= 3 and name.startswith(e.lower())]
-            if named and (e in by_id or e in tmpl):
-                errs.add(path, f"{e!r} is both a weekday and a shift", "rename the shift, or use dates")
+            if (named or parse_date(e)) and (e in by_id or e in tmpl):
+                errs.add(path, f"{e!r} is both a {'weekday' if named else 'date'} and a shift", "rename the shift")
                 return []
             if e in by_id:
                 return [by_id[e]]
@@ -193,16 +192,15 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
                      str(e), list(tmpl) + list(by_id), n=1, cutoff=0.55) or None) if isinstance(e, str) else None)
         return []
 
-    fits([p["rate"] or 0 for p in c["people"]], "/people", errs, times=max(1, sum(s.mins for s in shifts)))
+    cost_fits([(p["rate"] or 0, sum(s.mins for s in shifts)) for p in c["people"]], "/people", errs)
     people = []
     for i, p in enumerate(c["people"]):
         at = f"/people/{i}"
         people.append(NS(
             id=p["id"], i=i, skills=set(p["skills"]),
-            # Part of a minute never bends a limit: caps round down, promises round up.
-            max=None if p["max_hours"] is None else math.floor(dec(p["max_hours"]) * 60),
-            week=None if p["max_hours_per_week"] is None else math.floor(dec(p["max_hours_per_week"]) * 60),
-            min=None if p["min_hours"] is None else math.ceil(dec(p["min_hours"]) * 60), rate=p["rate"] or 0,
+            max=None if p["max_hours"] is None else minutes(p["max_hours"]),
+            week=None if p["max_hours_per_week"] is None else minutes(p["max_hours_per_week"]),
+            min=None if p["min_hours"] is None else minutes(p["min_hours"], promise=True), rate=p["rate"] or 0,
             off=[(k, e, hits(e, f"{at}/unavailable/{k}", True)) for k, e in enumerate(p["unavailable"])],
             likes=sorted({j for k, e in enumerate(p["prefers"]) for j in hits(e, f"{at}/prefers/{k}", False)}),
             dislikes=sorted({j for k, e in enumerate(p["avoids"]) for j in hits(e, f"{at}/avoids/{k}", False)})))
@@ -219,7 +217,7 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
             groups[g].append((k, [who[n] for n in good]))
     r = c["rules"]
     return NS(raw=raw, shifts=shifts, people=people, who=who, by_id=by_id, fixed=fixed, groups=groups,
-              rest=math.ceil(dec(r["min_rest_hours"]) * 60), row=r["max_days_in_row"], per_day=r["max_shifts_per_day"],
+              rest=minutes(r["min_rest_hours"], promise=True), row=r["max_days_in_row"], per_day=r["max_shifts_per_day"],
               goal=c["goal"], bend=c["may_bend"])
 
 
@@ -417,7 +415,7 @@ def build(mo: Model, p: NS) -> Built:
 
     def distance(prev):
         old = {p.by_id[s]: {p.who[n] for n in names if n in p.who} for s, names in prev["assignments"].items() if s in p.by_id}
-        return sum((1 - v) if i in old.get(j, ()) else v for (i, j), v in x.items()) if old or not prev["assignments"] else None
+        return [("fewest changes", sum((1 - v) if i in old.get(j, ()) else v for (i, j), v in x.items()))] if x else []
 
     return Built(x, goals, distance)
 

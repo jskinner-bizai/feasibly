@@ -433,3 +433,92 @@ def test_strange_patch_positions_are_refused():
 def test_a_route_past_midnight_shows_its_date():
     p = route({"window": ["2027-04-11T00:30", "2027-04-11T00:35"], "minutes": 5}, {"start": "2027-04-10T23:00", "end": "2027-04-11T01:00"})
     assert "04-11 00:30" in page(p, solve(p))
+
+
+# Found by the third review
+
+def test_a_task_forced_onto_new_equipment_is_one_change():
+    p = schedule({"minutes": 10, "one_of": ["x"]}, {"minutes": 30, "one_of": ["x"]}, resources=[{"id": "x"}, {"id": "y"}])
+    r = solve(p, keep={"tasks": {"a": {"start": "09:00", "on": ["y"]}, "b": {"start": "09:00", "on": ["x"]}}})
+    assert [c["task"] for c in r["changes"]] == ["a"] and r["info"]["finishes"] == "09:40"
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_replanning_matches_brute_force(seed):
+    """Fewest changed tasks, then fewest minutes moved, then the goal. Every start on a small clock is tried."""
+    r = random.Random(seed)
+    names, slots = "abc"[:r.randint(1, 3)], range(540, 552)
+    tasks = [{"minutes": r.randint(1, 4), "one_of": r.sample("xy", r.randint(1, 2))} for _ in names]
+    blocked = {d: sorted(r.sample(slots, 2)) for d in "xy"}
+    was = {n: (r.choice(slots), r.choice("xyz")) for n in names if r.random() < 0.8}
+
+    def clock(m):
+        return f"{m // 60:02d}:{m % 60:02d}"
+
+    p = schedule(*tasks, deadline=clock(552), goal=["finish"],
+                 resources=[{"id": d, "blocked": [[clock(b) for b in blocked[d]]]} for d in "xy"])
+    best = None
+    for plan in itertools.product(*[[(s, d) for d in t["one_of"] for s in slots if s + t["minutes"] <= 552
+                                     and not (s < blocked[d][1] and blocked[d][0] < s + t["minutes"])] for t in tasks]):
+        rows = [(s, s + t["minutes"], d) for (s, d), t in zip(plan, tasks)]
+        if any(a[2] == b[2] and a[0] < b[1] and b[0] < a[1] for a, b in itertools.combinations(rows, 2)):
+            continue
+        new = dict(zip(names, plan))
+        score = (sum(new[n] != w for n, w in was.items()), sum(abs(new[n][0] - w[0]) for n, w in was.items()), max(e for _, e, _ in rows))
+        best = min(best or score, score)
+    got = solve(p, keep={"tasks": {n: {"start": clock(s), "on": [d]} for n, (s, d) in was.items()}}, explain=False)
+    if best is None:
+        assert got["status"] == "infeasible"
+        return
+    new = {n: (int(t["start"][:2]) * 60 + int(t["start"][3:]), t["on"][0]) for n, t in got["plan"]["tasks"].items()}
+    assert got["status"] == "optimal"
+    assert (sum(new[n] != w for n, w in was.items()), sum(abs(new[n][0] - w[0]) for n, w in was.items())) == best[:2]
+    assert got["info"]["finishes"] == clock(best[2])
+
+
+def test_ordinary_wages_and_rentals_are_accepted():
+    people = [{"id": str(i), "rate": 80 if i else 80.288462} for i in range(80)]
+    week = [{"id": f"s{i}", "dates": "2027-01-04/2027-01-31", "start": "08:00", "end": "16:00"} for i in range(3)]
+    assert solve(roster(week, people, goal=["cost"]))["info"]["cost"] == 3 * 28 * 8 * 80
+    jobs = [{"id": f"j{i}", "minutes": 480, "one_of": ["big", "metered"]} for i in range(20)]
+    p = {"kind": "schedule", "start": "2027-01-04T09:00", "tasks": jobs, "goal": ["cost"],
+         "resources": [{"id": "big", "capacity": 256, "rate": 47.5}, {"id": "metered", "rate": 0.123456}]}
+    assert solve(p)["info"]["cost"] == pytest.approx(20 * 8 * 0.123456, abs=0.01)
+
+
+def test_big_costs_are_exact_or_refused():
+    long = [{"id": "run", "minutes": 15000, "one_of": ["dear", "cheap"]}]
+    kit = [{"id": "dear", "rate": 999999999}, {"id": "cheap", "rate": 0.000001}, {"id": "spare", "rate": 0.1, "capacity": 3}]
+    refused({"kind": "schedule", "start": "2027-01-11T00:00", "goal": ["cost"], "tasks": long, "resources": kit}, "too large and too precise")
+    kit[0]["rate"] = 6_000_000
+    r = solve({"kind": "schedule", "start": "2027-01-11T00:00", "goal": ["cost"], "tasks": long, "resources": kit})
+    assert r["plan"]["tasks"]["run"]["on"] == ["cheap"]
+
+
+def test_starting_over_still_counts_changes():
+    p = roster([{"id": "AM", "start": "2027-01-04T09:00", "end": "2027-01-04T17:00", "need": 0, "max": 1}], [{"id": "J", "prefers": ["AM"]}])
+    assert solve(p, keep={"assignments": {"PM": ["J"]}})["plan"]["assignments"] == {"AM": []}
+
+
+def test_a_shift_named_like_a_date_is_not_guessed():
+    shifts = [{"id": "AM", "start": "2027-01-04T09:00", "end": "2027-01-04T17:00"},
+              {"id": "2027-01-04", "start": "2027-01-04T17:00", "end": "2027-01-04T18:00", "need": 0}]
+    refused(roster(shifts, [{"id": "Z", "unavailable": ["2027-01-04"]}]), "both a date and a shift")
+
+
+def test_names_that_are_not_text_are_reported():
+    refused({"kind": "select", "limits": {2027: 100}, "options": []}, "expected text")
+
+
+def test_hours_typed_as_a_fraction_are_whole_minutes():
+    shift = [{"id": "s", "start": "2027-01-04T08:00", "end": "2027-01-04T16:10"}]
+    assert solve(roster(shift, [{"id": "L", "max_hours": 490 / 60}]))["status"] == "optimal"
+    assert solve(roster(shift, [{"id": "L", "max_hours": 8.16}]))["status"] == "infeasible"
+
+
+@pytest.mark.parametrize("problem", [
+    schedule({"minutes": 30, "at": "07:00", "earliest": "08:00"}, may_bend=["earliest", "start"]),
+    {"kind": "assign", "groups": [{"id": "g"}], "items": [{"id": "i", "not": ["g", "g"]}], "may_bend": ["not"]},
+])
+def test_repairs_that_need_two_edits_work(problem):
+    works(problem)

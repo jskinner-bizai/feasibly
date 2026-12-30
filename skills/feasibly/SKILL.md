@@ -29,7 +29,7 @@ Everything is JSON in, JSON out, offline, no key. If `feasibly --version` fails,
 
 Sick call, late order, room gone: edit the problem and pass the old plan.
 `feasibly solve problem.json --keep result.json` changes as little as possible and lists what moved in `changes`.
-Routes keep each stop on its vehicle first, then stay close to the old times.
+It counts changes first, then how far things move in time, and only then looks at the goals. `goals` lists each step.
 Do not solve from scratch, or everyone's week gets reshuffled.
 
 ## Checking someone else's plan

@@ -14,8 +14,8 @@ class Built:
     vars: Any
     #: goal name -> (expression, "max" or "min")
     goals: dict = field(default_factory=dict)
-    #: previous plan -> (expression to minimise, or None when nothing carries over)
-    distance: Callable[[Any], Any] | None = None
+    #: previous plan -> [(what the caller sees it called, expression to minimise)], most important first
+    distance: Callable[[Any], list] | None = None
     #: given some seconds, add hints for a good starting plan (optional)
     seed: Callable[[float], None] | None = None
     #: goals whose numbers had to be rounded, so the best plan cannot be proven to the last digit

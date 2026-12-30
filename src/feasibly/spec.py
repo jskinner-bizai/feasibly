@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import datetime as dt
 import difflib
+import math
 import re
 from dataclasses import dataclass, field
-from decimal import Decimal
+from decimal import Context, Decimal
 from typing import Any
 
 
@@ -130,10 +131,13 @@ def minutes_at(d: dt.date, clock: int) -> int:
     return (d - _EPOCH.date()).days * 1440 + clock
 
 
+_EXACT = Context(prec=400)
 #: Decimal places accepted in amounts such as sizes, budgets and scores.
 PLACES = 6
 #: Largest total, counted in the smallest unit used, that the solver handles exactly.
 _MOST = 10**12
+#: The same for a cost: everything that could be paid for, added up. Well inside the solver's 64-bit numbers.
+_MOST_COST = 10**17
 
 
 class Written(float):
@@ -150,9 +154,26 @@ class Written(float):
         return Written, (self.text,)
 
 
+def written(text: str) -> Written:
+    """Read a JSON number without losing digits."""
+    power = text.lower().partition("e")[2]
+    if len(text) > 40 or (power and abs(int(power)) > 300):
+        raise ValueError(f"the number {text[:20]}... has too many digits")
+    return Written(text)
+
+
 def dec(v: float) -> Decimal:
     """The number as the caller wrote it: 0.1 is one tenth, not the nearest binary fraction."""
-    return Decimal(v.text if isinstance(v, Written) else str(v)).normalize()
+    d = Decimal(v.text if isinstance(v, Written) else str(v))
+    return d.normalize(_EXACT) if d.is_finite() else d
+
+
+def minutes(hours: float, promise: bool = False) -> int:
+    """Hours as whole minutes. Part of a minute never bends a limit: caps round down, promises round up.
+    8.166666666666666 is 490 minutes typed as a fraction, so a sliver off a whole minute counts as whole."""
+    m = dec(hours) * 60
+    near = round(m)
+    return near if abs(m - near) < Decimal("0.001") else math.ceil(m) if promise else math.floor(m)
 
 
 def places(v: float) -> int:
@@ -173,14 +194,21 @@ def total(values) -> float:
     return whole(float(sum((dec(v) for v in values), Decimal(0))))
 
 
-def fits(values, path: str, errs: Problems, times: int = 1) -> None:
-    """Amounts that are added together, each up to `times` over, have to stay exact inside the solver."""
+def fits(values, path: str, errs: Problems) -> None:
+    """Amounts that are added together have to stay exact inside the solver."""
     values = list(values)
     if any(places(v) > PLACES for v in values):
         return  # already reported
     f = scale(values)
-    if sum(abs(up(v, f)) for v in values) * times > (_MOST if times == 1 else 10**15):
+    if sum(abs(up(v, f)) for v in values) > _MOST:
         errs.add(path, "these numbers are too large and too precise to add up exactly", "use bigger units or fewer decimals")
+
+
+def cost_fits(rates_and_minutes: list[tuple[float, int]], path: str, errs: Problems) -> None:
+    """Each rate with the most minutes it could be paid for."""
+    f = scale([r for r, _ in rates_and_minutes])
+    if f <= 10**PLACES and sum(up(r, f) * m for r, m in rates_and_minutes) > _MOST_COST:
+        errs.add(path, "these rates are too large and too precise to add up exactly", "use fewer decimals")
 
 
 def nice(n: float) -> str:
@@ -229,7 +257,7 @@ def validate(v: Any, f: F, path: str, errs: Problems) -> Any:
         errs.add(path, "contains a broken Unicode character")
         return ""
     if not _type_ok(v, f.t):
-        got = "null" if v is None else type(v).__name__
+        got = "null" if v is None else "float" if isinstance(v, float) else type(v).__name__
         errs.add(path, f"expected {_WORDS[f.t]}, got {got}" + (f" {v!r}" if isinstance(v, (str, int, float)) else ""))
         return v
     if f.t == "time":
@@ -253,7 +281,7 @@ def validate(v: Any, f: F, path: str, errs: Problems) -> Any:
     if f.t == "map":
         for k in v:
             validate(k, F("str"), path, errs)
-            if not k.strip():
+            if isinstance(k, str) and not k.strip():
                 errs.add(path, "has an entry with an empty name")
         return {k: validate(x, f.of, f"{path}/{esc(k)}", errs) if f.of else x for k, x in v.items()}
     if f.t == "obj" and f.fields is not None:
