@@ -114,7 +114,7 @@ def build(mo: Model, p: NS) -> Built:
             m.add(x[i, g] <= mo.give(Rule("not", f"{it.id} cannot go in {G[g].id}", 18000, 0,
                                           lambda _, it=it, at=at, g=g: (
                 f"Let {it.id} go in {G[g].id}",
-                [drop(f"{at}/not/{raw['items'][it.i]['not'].index(G[g].id)}")])), 1))
+                [drop(f"{at}/not/{k}") for k, name in enumerate(raw["items"][it.i]["not"]) if name == G[g].id])), 1))
     for g, grp in enumerate(G):
         at, count = f"/groups/{grp.i}", sum(x[i, g] for i in range(len(I)))
         for i in range(len(I)):
@@ -178,7 +178,8 @@ def build(mo: Model, p: NS) -> Built:
     def distance(prev):
         was = [(p.iid[i], p.gid[g]) for i, g in prev["assignments"].items() if i in p.iid and g in p.gid]
         out = [p.iid[i] for i in prev["left_out"] or [] if i in p.iid]
-        return sum(1 - x[k] for k in was) + sum(x[i, g] for i in out for g in range(len(G))) if was or out else None
+        changed = sum(1 - x[k] for k in was) + sum(x[i, g] for i in out for g in range(len(G)))
+        return [("fewest changes", changed)] if was or out else []
 
     return Built(x, goals, distance)
 

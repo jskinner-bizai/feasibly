@@ -6,7 +6,7 @@ from types import SimpleNamespace as NS
 
 from ..model import Model, Rule
 from ..patch import drop, put
-from ..spec import F, Problems, dec, fits, last_time, parse_time, scale, show_time, up
+from ..spec import F, Problems, cost_fits, dec, last_time, parse_time, scale, show_time, up
 from .base import Built, ids, join, known, plural, small_enough, top
 
 NAME = "schedule"
@@ -107,7 +107,7 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
                 errs.add(path, "a task cannot come after itself")
             elif known(a.get("task"), tid, path, "task", errs):
                 T[i].after.append((k, tid[a["task"]], a["gap"], a["max_gap"]))
-    fits([r.rate * r.cap for r in R], "/resources", errs, times=max(1, sum(t.mins for t in T)))
+    cost_fits([(R[r].rate, t.mins) for t in T for r in t.opts], "/resources", errs)
     small_enough(len(T), 2000, "/tasks", f"{len(T)} tasks", errs)
     ring = _cycle(T)
     if ring:
@@ -183,7 +183,7 @@ def build(mo: Model, p: NS) -> Built:
             m.add(s[i] >= t.earliest - mo.give(Rule(
                 "earliest", f"{t.id} cannot start before {show(t.earliest)}", 12000, 50, lambda a, t=t, at=at: (
                     f"Let {t.id} start at {show(t.earliest - a)} instead of {show(t.earliest)}",
-                    [put(raw, at + "/earliest", show(t.earliest - a))]), step=5), max(5, t.earliest - p.t0)))
+                    [put(raw, at + "/earliest", show(t.earliest - a))]), step=5), max(5, t.earliest - lo)))
         if t.deadline is not None:
             m.add(e[i] <= t.deadline + mo.give(Rule(
                 "deadline", f"{t.id} must finish by {show(t.deadline)}", 10000, 50, lambda a, t=t, at=at: (
@@ -238,26 +238,30 @@ def build(mo: Model, p: NS) -> Built:
         goals = {"finish": (done - p.t0, "min"), "early": (sum(s) - p.t0 * len(s), "min")}
     if any(r.rate for r in p.R):
         # What a task always uses costs the same in every plan, so only the choices matter here.
-        f = scale([r.rate for r in p.R])
+        f = scale([p.R[r].rate for _, r in pick])
         goals["cost"] = (sum(lit * up(p.R[r].rate, f) * p.T[i].mins for (i, r), lit in pick.items()), "min")
 
     def distance(prev):
-        cost = []
-        rows = [(p.tid[t], parse_time(row["start"]), row) for t, row in prev["tasks"].items() if t in p.tid]
-        rows = [(i, at, row) for i, at, row in rows if at[0] == p.style]
-        far = {i: abs(at[1] - p.t0) + span for i, at, _ in rows}
-        # One task moved or swapped outweighs any number of minutes.
-        big = sum(far.values()) + 1
-        for i, at, row in rows:
-            d, moved = mo.num(0, far[i], "d"), mo.flag("moved")
+        """A task has changed when its start or its resources differ. Then: how many minutes things moved."""
+        changed, moves = [], []
+        for name, row in prev["tasks"].items():
+            at, i = parse_time(row["start"]), p.tid.get(name)
+            if i is None or at[0] != p.style:
+                continue
+            t, was = p.T[i], set(row.get("on") or [])
+            moved, d = mo.flag("changed"), mo.num(0, abs(at[1] - p.t0) + span, "moved")
             m.add(d >= s[i] - at[1])
             m.add(d >= at[1] - s[i])
             m.add(d == 0).only_enforce_if(~moved)
-            for r in p.T[i].opts:
-                if p.R[r].id in (row.get("on") or []):
-                    m.add_implication(~pick[i, r], moved)
-            cost += [moved * big, d]
-        return sum(cost) if cost else None
+            if was:  # left out: the caller only knows the time
+                fixed, free = {p.R[r].id for r in t.uses}, {p.R[r].id for r in t.opts}
+                if not fixed <= was or not was <= fixed | free or len(was - fixed) != bool(t.opts):
+                    m.add(moved == 1)
+                for r in t.opts:
+                    m.add_implication(~pick[i, r] if p.R[r].id in was else pick[i, r], moved)
+            changed.append(moved)
+            moves.append(d)
+        return [("fewest changes", sum(changed)), ("smallest moves", sum(moves))] if changed else []
 
     return Built(NS(s=s, pick=pick), goals, distance)
 

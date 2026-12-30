@@ -224,10 +224,12 @@ def test_http_only_answers_known_hosts(monkeypatch):
 
 
 def test_digits_are_not_lost_on_the_way_in():
-    for limit, use in ((1, "1.00000000000000001"), (0, "1e-400")):
+    many = "too many digits"
+    for limit, use, words in ((1, "1.0000000000000000000000000001", "decimal places"), (0, "1e-40", "decimal places"), (0, "1e-400", many),
+                              (0, "1e-9999999999999999999999", many), (1, "1." + "0" * 60 + "1", many)):
         text = '{"kind": "select", "limits": {"x": %s}, "options": [{"id": "a", "must": true, "uses": {"x": %s}}]}' % (limit, use)
         code, out, _ = cli("solve", "-", stdin=text)
-        assert code == 2 and "decimal places" in out
+        assert code == 2 and words in out
 
 
 def test_names_survive_an_old_console(tmp_path):
@@ -254,3 +256,26 @@ def test_the_previous_plan_is_never_overwritten_by_an_error(tmp_path):
     for name in names:
         assert cli("solve", "-", "--keep", str(keep), "-o", str(name), stdin='{"kind": "nope"}')[0] == 2
         assert keep.read_text() == '{"picked": []}'
+
+
+def test_no_plan_never_replaces_the_previous_one(tmp_path):
+    keep = tmp_path / "plan.json"
+    keep.write_text('{"picked": []}')
+    impossible = '{"kind": "select", "options": [{"id": "a"}], "pick": {"min": 2}}'
+    code, out, _ = cli("solve", "-", "--keep", str(keep), "-o", str(keep), stdin=impossible)
+    assert code == 3 and keep.read_text() == '{"picked": []}' and "still holds the previous" in out
+    problem = _write(tmp_path, KINDS["select"].EXAMPLE)
+    before = problem.read_text()
+    assert cli("solve", str(problem), "-o", str(problem))[0] == 2 and problem.read_text() == before
+
+
+def test_a_fix_leaves_every_other_number_alone(tmp_path):
+    """8.1666666666666667 hours is 490 minutes. Rewriting it as 8.166666666666666 once made it 489."""
+    problem, result = tmp_path / "p.json", tmp_path / "r.json"
+    problem.write_text('{"kind": "roster", "people": [{"id": "Lee", "max_hours": 8.1666666666666667}], "may_bend": ["need"], '
+                       '"shifts": [{"id": "AM", "start": "2027-01-04T08:00", "end": "2027-01-04T16:10", "need": 2}]}')
+    assert cli("solve", str(problem), "-o", str(result))[0] == 3
+    code, fixed, _ = cli("apply", str(problem), str(result))
+    assert code == 0 and '"max_hours": 8.1666666666666667' in fixed
+    assert json.loads(fixed)["shifts"][0]["need"] == 1
+    assert cli("solve", "-", stdin=fixed)[0] == 0

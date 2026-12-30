@@ -272,20 +272,17 @@ def build(mo: Model, p: NS) -> Built:
     def distance(prev):
         rows = [(p.vid[v], p.sid[r["stop"]], parse_time(r["start"])) for v, rs in prev["routes"].items() if v in p.vid
                 for r in rs if r["stop"] in p.sid]
-        far = {j: max(abs(at[1] - lo), abs(hi - at[1])) for _, j, at in rows if at[0] == p.style}
-        # Sending a stop to another vehicle, or not at all, outweighs any number of minutes.
-        big = sum(far.values()) + 1
-        cost = []
+        moves = []
         for k, j, at in rows:
-            cost.append((1 - on[k, j]) * big)
-            if j in far:
-                d = mo.num(0, far[j], "moved")
+            if at[0] == p.style:
+                d = mo.num(0, max(abs(at[1] - lo), abs(hi - at[1])), "moved")
                 m.add(d >= t[j] - at[1]).only_enforce_if(on[k, j])
                 m.add(d >= at[1] - t[j]).only_enforce_if(on[k, j])
-                cost.append(d)
+                moves.append(d)
                 held.add(j)
-        cost += [on[k, p.sid[s]] * big for s in prev["skipped"] or [] if s in p.sid for k in range(len(V))]
-        return sum(cost) if cost else None
+        changed = [1 - on[k, j] for k, j, _ in rows]
+        changed += [on[k, p.sid[s]] for s in prev["skipped"] or [] if s in p.sid for k in range(len(V))]
+        return ([("fewest changes", sum(changed))] if changed else []) + ([("smallest moves", sum(moves))] if moves else [])
 
     seed = (lambda secs: _seed(m, p, NS(on=on, t=t, arcs=arcs_of, idles=idles, finish=finish), secs)) if n > 9 and V and not mo.relax else None
     return Built(NS(on=on, t=t, arcs=arcs_of, held=held), goals, distance, seed)

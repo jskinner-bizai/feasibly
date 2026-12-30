@@ -51,9 +51,7 @@ def _optimise(kind, p, keep: dict | None, seconds: float, workers: int):
     b = kind.build(mo, p)
     m, stages = mo.m, []
     if keep is not None:
-        dist = b.distance(keep)
-        if dist is not None:
-            stages.append(("fewest changes", dist, "min"))
+        stages += [(name, expr, "min") for name, expr in b.distance(keep)]
     stages += [(g, *b.goals[g]) for g in p.goal if g in b.goals and not isinstance(b.goals[g][0], int)]
     best, report, every = None, [], list(range(len(m.proto.variables)))
     if b.seed:

@@ -95,7 +95,8 @@ def build(mo: Model, p: NS) -> Built:
     def between(expr, r, rule, name, path, n):
         if r["min"]:
             m.add(expr >= r["min"] - mo.give(Rule(rule, f"{name}: pick at least {r['min']}", 15000, 3000, lambda a: (
-                f"Pick {r['min'] - a} {name} instead of at least {r['min']}", [put(raw, path + "/min", r["min"] - a)])), r["min"]))
+                f"Pick {r['min'] - a} {name[:-1] if name == 'options' and r['min'] - a == 1 else name} "
+                f"instead of at least {r['min']}", [put(raw, path + "/min", r["min"] - a)])), r["min"]))
         if r["max"] is not None:
             m.add(expr <= r["max"] + mo.give(Rule(rule, f"{name}: pick at most {r['max']}", 15000, 3000, lambda a: (
                 f"Allow {r['max'] + a} {name} instead of {r['max']}", [put(raw, path + "/max", r["max"] + a)])), n))
@@ -133,7 +134,7 @@ def build(mo: Model, p: NS) -> Built:
 
     def distance(prev):
         was = {p.oid[n] for n in prev["picked"] if n in p.oid}
-        return sum((1 - v) if i in was else v for i, v in enumerate(x))
+        return [("fewest changes", sum((1 - v) if i in was else v for i, v in enumerate(x)))] if x else []
 
     return Built(x, goals, distance, rough=frozenset(rough))
 

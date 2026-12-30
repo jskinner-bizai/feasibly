@@ -13,7 +13,7 @@ from .engine import check, solve
 from .guide import IMPOSSIBLE, guide, kinds_text
 from .kinds import KINDS
 from .patch import PatchError, apply_patch
-from .spec import InputError, Written, to_schema, unknown
+from .spec import InputError, Written, to_schema, unknown, written
 
 OK, BAD_INPUT, NO_PLAN, NO_ANSWER, BROKEN_RULES = 0, 2, 3, 4, 5
 
@@ -56,7 +56,7 @@ def _load(path: str, what: str):
     except UnicodeDecodeError:
         raise Usage(f"{what}: {path!r} is not UTF-8 text") from None
     try:
-        out = json.loads(text, object_pairs_hook=_once, parse_float=Written)
+        out = json.loads(text, object_pairs_hook=_once, parse_float=written)
         if "\\u" in text:
             json.dumps(out, ensure_ascii=False).encode()
         return out
@@ -121,6 +121,19 @@ def dump(obj: dict, plain: bool | None = None) -> str:
     """One top-level key per line: easy to skim, light on tokens. Escapes to ASCII where the output cannot carry more."""
     plain = not _utf8() if plain is None else plain
     return "{" + ",\n ".join(f"{json.dumps(k)}: {json.dumps(v, ensure_ascii=plain)}" for k, v in obj.items()) + "}"
+
+
+def _json(v, plain: bool, pad: str = "") -> str:
+    """Indented JSON that writes every number back with the digits it came with."""
+    if isinstance(v, Written):
+        return v.text
+    if isinstance(v, (dict, list)) and v:
+        inner = pad + "  "
+        rows = [f"{json.dumps(k, ensure_ascii=plain)}: {_json(x, plain, inner)}" for k, x in v.items()] if isinstance(v, dict) \
+            else [_json(x, plain, inner) for x in v]
+        a, b = "{}" if isinstance(v, dict) else "[]"
+        return f"{a}\n{inner}" + f",\n{inner}".join(rows) + f"\n{pad}{b}"
+    return json.dumps(v, ensure_ascii=plain)
 
 
 def _pretty(problem: dict, r: dict) -> str:
@@ -227,7 +240,7 @@ def _run(a: argparse.Namespace) -> int:
             fixed = apply_patch(problem, fix.get("patch") if isinstance(fix, dict) else None)
         except PatchError as e:
             raise Usage(f"--fix {a.fix} does not fit this problem: {e}") from None
-        print(json.dumps(fixed, indent=2, ensure_ascii=not _utf8()))
+        print(_json(fixed, plain=not _utf8()))
     elif a.cmd == "view":
         from .view import page
 
@@ -248,10 +261,14 @@ def _run(a: argparse.Namespace) -> int:
     elif a.cmd == "solve":
         if not 0 < a.time <= 3600:
             raise Usage("--time must be above zero and at most 3600")
+        if a.out and a.problem != "-" and _same_file(a.problem, a.out):
+            raise Usage("--out is the problem file itself, choose another name")
         problem = _load(a.problem, "problem")
         keep = _load(a.keep, "--keep") if a.keep else None
         r = solve(problem, keep=keep, time_limit=a.time, explain=not a.no_explain)
-        if a.out:
+        if a.out and "plan" not in r and a.keep and a.keep != "-" and _same_file(a.keep, a.out):
+            r.setdefault("notes", []).append(f"No plan was found, so {a.out} still holds the previous one.")
+        elif a.out:
             _save(a.out, dump(r, plain=False) + "\n")
         print(_pretty(problem, r) if a.text or (sys.stdout.isatty() and not a.json) else dump(r))
         return {"infeasible": NO_PLAN, "unknown": NO_ANSWER}.get(r["status"], OK)
@@ -279,19 +296,20 @@ def main(argv: list[str] | None = None) -> int:
         return OK
     try:
         return _run(a)
-    except (InputError, Usage, RuntimeError) as e:
-        err = {"status": "bad_input", "errors": [{"message": str(e)}]}
-        if isinstance(e, InputError):
-            err = {"status": "bad_input", "errors": e.errors, "help": "feasibly guide <kind> lists every field"}
-        elif isinstance(e, RuntimeError):
-            err = {"status": "error", "errors": [{"message": str(e)}],
-                   "help": "this is a bug in feasibly: please report it with the problem file"}
-        _replace_old_answer(a, err)
-        print(dump(err))
-        return 1 if isinstance(e, RuntimeError) else BAD_INPUT
     except BrokenPipeError:
         sys.stderr.close()
         return OK
+    except Exception as e:
+        known = isinstance(e, (InputError, Usage))
+        err = {"status": "bad_input", "errors": [{"message": str(e)}]}
+        if isinstance(e, InputError):
+            err = {"status": "bad_input", "errors": e.errors, "help": "feasibly guide <kind> lists every field"}
+        elif not known:
+            err = {"status": "error", "errors": [{"message": f"{type(e).__name__}: {e}"}],
+                   "help": "this is a bug in feasibly: please report it with the problem file"}
+        _replace_old_answer(a, err)
+        print(dump(err))
+        return BAD_INPUT if known else 1
 
 
 if __name__ == "__main__":
