@@ -30,7 +30,7 @@ feasibly solve problem.json -o result.json
  "seconds": 0.1}
 ```
 
-(Python 3.10 to 3.14.) Take the first fix, solve again, and draw the week:
+It exits with 3, which means "no plan exists", not a crash (`feasibly --help` lists every code). Needs Python 3.10 to 3.14. Take the first fix, solve again, and draw the week:
 
 ```sh
 feasibly apply problem.json result.json --fix 1 > fixed.json
@@ -47,7 +47,7 @@ npx skills add jskinner-bizai/feasibly      # as a skill
 claude mcp add feasibly -- feasibly mcp     # as an MCP server
 ```
 
-Any MCP client works: the command is `feasibly mcp`. Three tools: `planning_guide`, `solve_plan`, `check_plan`. `feasibly mcp --http 127.0.0.1:8000` serves the same over HTTP. It answers only requests sent to localhost unless you add `--allow-host`, and it has no login, so put a proxy with one in front before sharing it.
+Any MCP client works: the command is `feasibly mcp`. Three tools: `planning_guide`, `solve_plan`, `check_plan`. `feasibly mcp --http 127.0.0.1:8000` serves the same over HTTP. It only answers requests addressed to localhost unless you add `--allow-host`. That stops web pages from reaching it, but it is not a login, so keep it on 127.0.0.1 or put a proxy with a login in front.
 
 ## What it plans
 
@@ -82,7 +82,7 @@ Every answer was right. So reach for feasibly when:
 - the same kind of plan gets made **every week**, and you want one tested tool instead of fresh code each time
 - someone will ask **"are you sure?"** and you want proof it is the best plan, a checker, or a list of exactly what changed
 
-The jobs, every answer and the grader are in [`bench/agents`](https://github.com/jskinner-bizai/feasibly/tree/main/bench/agents). The answers for the impossible week are prose, so the grader skips them; each suggested way out was rebuilt and solved. Harder jobs that break any column are very welcome.
+The jobs, every answer and the grader are in [`bench/agents`](https://github.com/jskinner-bizai/feasibly/tree/main/bench/agents). The answers for the impossible week are prose, so the grader can't score them. Each suggested way out was rebuilt by hand and solved. Times were noted during the runs and are not in the repo. Harder jobs that break any column are very welcome.
 
 ## How we know it is right
 

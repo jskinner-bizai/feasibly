@@ -40,7 +40,7 @@ FIELDS = top({
         "id": F("str", req=True),
         "skills": F("list", of=F("str"), default=list),
         "max_hours": F("num", "over the whole roster", lo=0),
-        "max_hours_per_week": F("num", "Monday to Sunday. A shift over midnight on Sunday counts in both weeks", lo=0),
+        "max_hours_per_week": F("num", "Monday to Sunday. A shift over midnight on Sunday counts in both weeks", lo=0, hi=168),
         "min_hours": F("num", "over the whole roster", lo=0),
         "unavailable": F("list", _when + ". A day also blocks a shift that runs into it",
                          of=F("any"), default=list),
@@ -209,6 +209,9 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
         ok = known(f["person"], who, f"/fixed/{k}/person", "person", errs)
         if known(f["shift"], by_id, f"/fixed/{k}/shift", "shift", errs) and ok:
             fixed.append((k, who[f["person"]], by_id[f["shift"]]))
+    for k, names in enumerate(c["apart"]):
+        if len(set(names)) < len(names):
+            errs.add(f"/apart/{k}", "lists the same name twice, and nobody can be kept apart from themselves")
     groups = {}
     for g in ("together", "apart"):
         groups[g] = []

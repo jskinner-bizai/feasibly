@@ -590,3 +590,10 @@ def test_the_callers_decimal_settings_do_not_matter():
         assert not check(p, {"picked": ["a"]})["valid"]
         p["limits"]["usd"] = 12345.45
         assert solve(p)["info"]["left"]["usd"] == 0
+
+
+def test_impossible_limits_are_questioned():
+    shift = [{"id": "s", "start": "2027-01-04T08:00", "end": "2027-01-04T16:00", "need": 0}]
+    refused(roster(shift, [{"id": "A", "max_hours_per_week": 2400}]), "the most is 168")
+    refused(roster(shift, [{"id": "A"}], apart=[["A", "A"]]), "apart from themselves")
+    refused({"kind": "assign", "groups": [{"id": "g"}], "items": [{"id": "i"}], "apart": [["i", "i"]]}, "apart from themselves")

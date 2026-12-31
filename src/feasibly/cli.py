@@ -52,9 +52,11 @@ def _load(path: str, what: str):
             # Windows PowerShell's > writes UTF-16.
             text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
     except OSError as e:
-        raise Usage(f"{what}: cannot read {path!r}: {e.strerror}") from None
+        raise Usage(f"{what}: cannot read {path!r}: {'that is a folder' if os.path.isdir(path) else e.strerror}") from None
     except UnicodeDecodeError:
         raise Usage(f"{what}: {path!r} is not UTF-8 text") from None
+    if not text.strip():
+        raise Usage(f"{what}: {'standard input' if path == '-' else repr(path)} is empty")
     try:
         out = json.loads(text, object_pairs_hook=_once, parse_float=written)
         if "\\u" in text:
@@ -97,7 +99,7 @@ def _save(path: str, text: str) -> None:
             os.unlink(part)
             raise
     except OSError as e:
-        raise Usage(f"--out: cannot write {path!r}: {e.strerror}") from None
+        raise Usage(f"--out: cannot write {path!r}: {'that is a folder' if os.path.isdir(path) else e.strerror}") from None
 
 
 def _umask() -> int:
@@ -234,7 +236,7 @@ def _run(a: argparse.Namespace) -> int:
         fixes = r.get("fixes") if isinstance(r, dict) else None
         fixes = fixes if isinstance(fixes, list) else []
         if not 1 <= a.fix <= len(fixes):
-            raise Usage(f"--fix {a.fix}: the result has {len(fixes)} fixes")
+            raise Usage(f"--fix {a.fix}: the result has {len(fixes)} fixes" + (f", so use 1 to {len(fixes)}" if fixes else ""))
         fix = fixes[a.fix - 1]
         try:
             fixed = apply_patch(problem, fix.get("patch") if isinstance(fix, dict) else None)
@@ -253,7 +255,10 @@ def _run(a: argparse.Namespace) -> int:
             _save(a.out, html)
             print(json.dumps({"wrote": a.out}))
     elif a.cmd == "check":
-        r = check(_load(a.problem, "problem"), _load(a.plan, "plan"))
+        problem, plan = _load(a.problem, "problem"), _load(a.plan, "plan")
+        if isinstance(problem, dict) and "status" in problem and isinstance(plan, dict) and "status" not in plan and "kind" in plan:
+            raise Usage("the first file is a result and the second is a problem: swap them")
+        r = check(problem, plan)
         if a.text or (sys.stdout.isatty() and not a.json):
             print("Valid: every rule holds." if r["valid"] else
                   "Not valid:\n" + "\n".join(f"  - {v['text']}" for v in r["violations"]))
