@@ -6,4 +6,4 @@ from .patch import apply_patch
 from .spec import InputError
 
 __all__ = ["KINDS", "InputError", "apply_patch", "check", "solve"]
-__version__ = "0.1.0"
+__version__ = "0.1.1"

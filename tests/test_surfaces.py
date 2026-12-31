@@ -2,6 +2,7 @@
 
 import json
 import os
+import pathlib
 import re
 import subprocess
 import sys
@@ -10,6 +11,8 @@ import pytest
 
 from feasibly import KINDS, solve
 from feasibly.view import page
+
+ROOT = pathlib.Path(__file__).parent.parent
 
 
 def cli(*args, stdin=None):
@@ -287,3 +290,22 @@ def test_a_picture_never_replaces_the_problem_or_the_plan(tmp_path):
     for f in (problem, plan):
         before = f.read_text()
         assert cli("view", str(problem), str(plan), "-o", str(f))[0] == 2 and f.read_text() == before
+
+
+def test_plain_words_for_common_slips(tmp_path):
+    problem, result = _write(tmp_path, KINDS["roster"].EXAMPLE), tmp_path / "r.json"
+    assert cli("solve", str(problem), "-o", str(result))[0] == 0
+    for args, stdin, words in [
+        (("solve", str(tmp_path)), None, "that is a folder"), (("solve", str(problem), "-o", str(tmp_path)), None, "that is a folder"),
+        (("solve", "-"), " ", "standard input is empty"), (("check", str(result), str(problem)), None, "swap them"),
+    ]:
+        code, out, err = cli(*args, stdin=stdin)
+        assert code == 2 and words in out and err == "", out
+    code, out, _ = cli("solve", "-", stdin='{"kind": "schedule", "start": "09:00", "tasks": [{"id": "a", "minutes": 0.5}]}')
+    assert code == 2 and "got float 0.5" in out
+
+
+def test_the_skill_and_the_guide_only_name_real_commands():
+    skill = (ROOT / "skills/feasibly/SKILL.md").read_text(encoding="utf-8")
+    named = set(re.findall(r"`feasibly ([a-z]+)", skill))
+    assert named and all(cli(c, "--help")[0] == 0 for c in named)

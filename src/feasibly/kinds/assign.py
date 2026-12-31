@@ -88,6 +88,9 @@ def prepare(raw: dict, c: dict, errs: Problems) -> NS:
     for f in ("together", "apart"):
         sets[f] = [(k, [iid[n] for j, n in enumerate(names) if known(n, iid, f"/{f}/{k}/{j}", "item", errs)])
                    for k, names in enumerate(c[f])]
+    for k, names in enumerate(c["apart"]):
+        if len(set(names)) < len(names):
+            errs.add(f"/apart/{k}", "lists the same name twice, and nobody can be kept apart from themselves")
     for d in sorted(dims):
         fits([g.cap.get(d, 0) for g in G] + [it.size.get(d, 0) for it in items], "/items", errs)
     fits([v for it in items for v in it.scores.values()], "/items", errs)

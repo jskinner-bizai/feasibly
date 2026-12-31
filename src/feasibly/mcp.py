@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import threading
 from typing import Annotated, Any, Literal
 
@@ -43,7 +44,7 @@ def build():
     @app.tool(annotations=pure)
     def planning_guide(kind: Literal["roster", "route", "schedule", "assign", "select"] | None = None) -> str:
         """Fields and a worked example for one kind of plan. Leave kind out to see what each is for."""
-        return guide(kind) if kind else kinds_text()
+        return guide(kind) if kind else kinds_text().replace("feasibly guide <kind>", "planning_guide(kind)")
 
     @app.tool(annotations=pure)
     def solve_plan(
@@ -51,7 +52,10 @@ def build():
         keep: Annotated[dict[str, Any] | None, "an earlier plan or result; the new plan changes as little as possible"] = None,
         time_limit: Annotated[float, "seconds to search, at most 60"] = 10,
     ) -> dict[str, Any]:
-        """Find the best plan that satisfies every rule, or say which rules collide and which tested fixes work."""
+        """Find the best plan that satisfies every rule, or say which rules collide and which tested fixes work.
+
+        The answer is in `plan`. Each entry in `fixes` has a `patch` (JSON Patch, RFC 6902): apply it to the problem exactly
+        as you sent it, then call solve_plan again. Fixes change someone's rules, so ask before applying one."""
         return _safe(engine.solve, problem, keep=keep, time_limit=max(0.5, min(time_limit, 60)))
 
     @app.tool(annotations=pure)
@@ -79,6 +83,8 @@ def serve(http: str | None = None, allow: list[str] | None = None) -> None:
         build().run("stdio")
         return
     host, _, port = http.rpartition(":")
+    if host.strip("[]") not in ("", "localhost", "127.0.0.1", "::1"):
+        print(f"feasibly: {host} can be reached from other machines and there is no login. Put a proxy with one in front.", file=sys.stderr)
     extra = [h.strip() for h in os.environ.get("FEASIBLY_ALLOW_HOSTS", "").split(",") if h.strip()]
     build().run("streamable-http", host=host.strip("[]") or "127.0.0.1", port=int(port), stateless_http=True, json_response=True,
                 max_request_body_size=1_000_000, transport_security=guard((allow or []) + extra))
